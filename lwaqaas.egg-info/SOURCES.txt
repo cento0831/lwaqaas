@@ -1,0 +1,10 @@
+PLAN.md
+pyproject.toml
+app/__init__.py
+app/clients/__init__.py
+app/services/__init__.py
+lwaqaas.egg-info/PKG-INFO
+lwaqaas.egg-info/SOURCES.txt
+lwaqaas.egg-info/dependency_links.txt
+lwaqaas.egg-info/requires.txt
+lwaqaas.egg-info/top_level.txt
