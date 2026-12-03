@@ -16,6 +16,7 @@ from app.clients.usgs import USGSClient
 from app.config import Settings
 from app.db import Database
 from app.models import PollResult, SensorReading
+from app.services.anomaly import AnomalyDetector
 
 logger = logging.getLogger(__name__)
 
@@ -30,11 +31,13 @@ class PollerService:
         airnow_client: AirNowClient | None = None,
         usgs_client: USGSClient | None = None,
         timer: Callable[[], float] | None = None,
+        anomaly_detector: AnomalyDetector | None = None,
     ) -> None:
         self._db = db
         self._settings = settings
         self._airnow = airnow_client or AirNowClient(settings)
         self._usgs = usgs_client or USGSClient(settings)
+        self._anomaly_detector = anomaly_detector or AnomalyDetector(db, settings)
         self._cache: TTLCache[str, list[SensorReading]] = TTLCache(
             maxsize=16,
             ttl=settings.cache_ttl_seconds,
@@ -90,6 +93,7 @@ class PollerService:
                 fresh_readings.extend(usgs_readings)
 
             inserted = await self._db.insert_readings(fresh_readings)
+            anomalies = await self._anomaly_detector.evaluate_readings(inserted) if inserted else []
 
             errors: dict[str, str] = {}
             if airnow_err is not None:
@@ -107,6 +111,7 @@ class PollerService:
             return PollResult(
                 readings_fetched=len(airnow_readings) + len(usgs_readings),
                 readings_inserted=len(inserted),
+                anomalies_detected=len(anomalies),
                 from_cache={"airnow": airnow_cached, "usgs": usgs_cached},
                 errors=errors,
                 status=status,
