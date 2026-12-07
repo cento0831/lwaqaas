@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     http_timeout_seconds: float = Field(default=10.0, gt=0.0)
     http_max_retries: int = Field(default=3, ge=1)
     http_backoff_base_seconds: float = Field(default=0.5, ge=0.0)
+
+    @field_validator("target_zip_code", "usgs_monitoring_location_id", "database_path")
+    @classmethod
+    def _validate_non_blank_strings(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Configuration value must not be blank.")
+        return cleaned
 
 
 @lru_cache(maxsize=1)

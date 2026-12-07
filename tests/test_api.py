@@ -50,6 +50,14 @@ class TestDashboardAndHealthRoutes:
         assert "Refresh Now" in body
         assert "/poll" in body
         assert 'href="/rss"' in body
+        assert 'id="location-preset"' in body
+        assert "19104" in body
+        assert "USGS-01474500" in body
+        assert 'id="zip-code-input"' in body
+        assert 'id="usgs-location-input"' in body
+        assert 'id="source-status-banner"' in body
+        assert 'id="air-chart-notice"' in body
+        assert 'id="water-chart-notice"' in body
 
     async def test_health_ok_and_error_on_db_failure(
         self,
@@ -202,6 +210,156 @@ class TestReadingsAndAnomaliesRoutes:
         assert len(crit_items) == 1
         assert crit_items[0]["severity"] == "critical"
 
+    async def test_readings_location_filtering_and_defaults(
+        self,
+        api_client: httpx.AsyncClient,
+        db: Database,
+    ) -> None:
+        now = datetime.now(UTC).replace(microsecond=0)
+        await db.insert_readings(
+            [
+                SensorReading(
+                    source="airnow",
+                    station_id="19104",
+                    metric="PM2.5",
+                    value=40.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=2),
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01474500",
+                    metric="streamflow",
+                    value=2200.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=2),
+                ),
+                SensorReading(
+                    source="airnow",
+                    station_id="20001",
+                    metric="PM2.5",
+                    value=55.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01646500",
+                    metric="streamflow",
+                    value=4100.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+            ]
+        )
+
+        # Default behavior preserves returning all readings across stations
+        default_resp = await api_client.get("/readings")
+        assert default_resp.status_code == 200
+        assert len(default_resp.json()) == 4
+
+        # Blank location filters are ignored like blank metric
+        blank_resp = await api_client.get(
+            "/readings",
+            params={"station_id": "   ", "zip_code": " ", "monitoring_location_id": ""},
+        )
+        assert blank_resp.status_code == 200
+        assert len(blank_resp.json()) == 4
+
+        # Filter by exact station_id
+        station_resp = await api_client.get("/readings", params={"station_id": "20001"})
+        assert station_resp.status_code == 200
+        station_items = station_resp.json()
+        assert [(item["source"], item["station_id"]) for item in station_items] == [
+            ("airnow", "20001")
+        ]
+
+        # Filter by paired zip_code + monitoring_location_id
+        paired_resp = await api_client.get(
+            "/readings",
+            params={"zip_code": "20001", "monitoring_location_id": "USGS-01646500"},
+        )
+        assert paired_resp.status_code == 200
+        paired_items = paired_resp.json()
+        assert {(item["source"], item["station_id"]) for item in paired_items} == {
+            ("airnow", "20001"),
+            ("usgs", "USGS-01646500"),
+        }
+
+        # Filter by single source location override
+        usgs_only_resp = await api_client.get(
+            "/readings",
+            params={"monitoring_location_id": "USGS-01474500"},
+        )
+        assert usgs_only_resp.status_code == 200
+        assert [item["station_id"] for item in usgs_only_resp.json()] == ["USGS-01474500"]
+
+    async def test_anomalies_location_filtering_and_defaults(
+        self,
+        api_client: httpx.AsyncClient,
+        db: Database,
+    ) -> None:
+        now = datetime.now(UTC).replace(microsecond=0)
+        inserted = await db.insert_readings(
+            [
+                SensorReading(
+                    source="airnow",
+                    station_id="19104",
+                    metric="PM2.5",
+                    value=125.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=2),
+                ),
+                SensorReading(
+                    source="airnow",
+                    station_id="20001",
+                    metric="PM2.5",
+                    value=165.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01646500",
+                    metric="streamflow",
+                    value=8500.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(minutes=30),
+                ),
+            ]
+        )
+        for idx, reading in enumerate(inserted):
+            await db.insert_anomaly(
+                Anomaly(
+                    reading_id=reading.id or (idx + 1),
+                    source=reading.source,
+                    station_id=reading.station_id,
+                    metric=reading.metric,
+                    value=reading.value,
+                    severity="critical" if reading.value >= 150 else "warning",
+                    reason="Threshold test",
+                    detected_at=now - timedelta(minutes=30 - idx * 10),
+                )
+            )
+
+        all_resp = await api_client.get("/anomalies")
+        assert all_resp.status_code == 200
+        assert len(all_resp.json()) == 3
+
+        station_resp = await api_client.get("/anomalies", params={"station_id": "19104"})
+        assert station_resp.status_code == 200
+        assert [a["station_id"] for a in station_resp.json()] == ["19104"]
+
+        paired_resp = await api_client.get(
+            "/anomalies",
+            params={"zip_code": "20001", "monitoring_location_id": "USGS-01646500"},
+        )
+        assert paired_resp.status_code == 200
+        assert {(a["source"], a["station_id"]) for a in paired_resp.json()} == {
+            ("airnow", "20001"),
+            ("usgs", "USGS-01646500"),
+        }
+
 
 class TestPollAndHealthIntegration:
     """Tests for `POST /poll` cache behavior, force flag, and `/health` degradation."""
@@ -258,6 +416,118 @@ class TestPollAndHealthIntegration:
         assert health_data["last_poll_timestamps"]["airnow"] is not None
         assert health_data["last_poll_timestamps"]["usgs"] is not None
         assert "airnow" in health_data["details"]
+
+    @respx.mock
+    async def test_poll_location_overrides_independent_cache_and_validation(
+        self,
+        api_client: httpx.AsyncClient,
+        airnow_valid_payload: list[dict[str, Any]],
+        usgs_valid_payload: dict[str, Any],
+    ) -> None:
+        respx.route(host="testserver").pass_through()
+        dc_usgs_payload = {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "id": "feat-dc-00060",
+                    "properties": {
+                        "monitoring_location_id": "USGS-01646500",
+                        "parameter_code": "00060",
+                        "value": "5120.0",
+                        "unit_of_measure": "ft3/s",
+                        "time": "2026-12-03T19:00:00Z",
+                    },
+                }
+            ],
+        }
+
+        airnow_route = respx.get(AIRNOW_OBSERVATION_URL).mock(
+            side_effect=[
+                httpx.Response(200, json=airnow_valid_payload),
+                httpx.Response(200, json=airnow_valid_payload),
+                httpx.Response(500),
+                httpx.Response(500),
+                httpx.Response(500),
+            ]
+        )
+        usgs_route = respx.get(USGS_OGC_LATEST_URL).mock(
+            side_effect=[
+                httpx.Response(200, json=usgs_valid_payload),
+                httpx.Response(200, json=dc_usgs_payload),
+                httpx.Response(200, json=dc_usgs_payload),
+            ]
+        )
+
+        # Default poll uses configured Philadelphia defaults
+        default_poll = await api_client.post("/poll")
+        assert default_poll.status_code == 200
+        assert default_poll.json()["status"] == "ok"
+        assert airnow_route.calls[0].request.url.params["zipCode"] == "19104"
+        assert usgs_route.calls[0].request.url.params["monitoring_location_id"] == "USGS-01474500"
+
+        # Override location bypasses default location cache and stores readings under override IDs
+        override_poll = await api_client.post(
+            "/poll",
+            params={"zip_code": "20001", "monitoring_location_id": "USGS-01646500"},
+        )
+        assert override_poll.status_code == 200
+        override_data = override_poll.json()
+        assert override_data["status"] == "ok"
+        assert override_data["readings_fetched"] == 3
+        assert override_data["readings_inserted"] == 3
+        assert override_data["from_cache"] == {"airnow": False, "usgs": False}
+        assert airnow_route.calls[1].request.url.params["zipCode"] == "20001"
+        assert usgs_route.calls[1].request.url.params["monitoring_location_id"] == "USGS-01646500"
+
+        # Repeat call for same override location hits TTL cache
+        override_cached = await api_client.post(
+            "/poll",
+            params={"zip_code": "20001", "monitoring_location_id": "USGS-01646500"},
+        )
+        assert override_cached.status_code == 200
+        assert override_cached.json()["from_cache"] == {"airnow": True, "usgs": True}
+
+        # Readings endpoint can filter specifically to the override location
+        dc_readings = await api_client.get(
+            "/readings",
+            params={
+                "hours": 168,
+                "zip_code": "20001",
+                "monitoring_location_id": "USGS-01646500",
+            },
+        )
+        assert dc_readings.status_code == 200
+        assert {(r["source"], r["station_id"]) for r in dc_readings.json()} == {
+            ("airnow", "20001"),
+            ("usgs", "USGS-01646500"),
+        }
+
+        # Blank overrides are rejected with HTTP 422
+        bad_zip = await api_client.post("/poll", params={"zip_code": "   "})
+        assert bad_zip.status_code == 422
+        bad_usgs = await api_client.post("/poll", params={"monitoring_location_id": "   "})
+        assert bad_usgs.status_code == 422
+
+        # Partial failure on a third ZIP degrades /health; returning to cached OK clears it
+        partial_poll = await api_client.post(
+            "/poll",
+            params={
+                "zip_code": "99999",
+                "monitoring_location_id": "USGS-01646500",
+                "force": "true",
+            },
+        )
+        assert partial_poll.status_code == 200
+        assert partial_poll.json()["status"] == "partial"
+        degraded_health = await api_client.get("/health")
+        assert degraded_health.json()["status"] == "degraded"
+
+        recovered_poll = await api_client.post("/poll")
+        assert recovered_poll.status_code == 200
+        assert recovered_poll.json()["status"] == "ok"
+        recovered_health = await api_client.get("/health")
+        assert recovered_health.json()["status"] == "ok"
 
 
 class TestRSSFeedRoute:

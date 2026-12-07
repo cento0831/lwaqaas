@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 
 from cachetools import TTLCache
 
@@ -39,7 +40,7 @@ class PollerService:
         self._usgs = usgs_client or USGSClient(settings)
         self._anomaly_detector = anomaly_detector or AnomalyDetector(db, settings)
         self._cache: TTLCache[str, list[SensorReading]] = TTLCache(
-            maxsize=16,
+            maxsize=64,
             ttl=settings.cache_ttl_seconds,
             timer=timer or time.monotonic,
         )
@@ -58,11 +59,31 @@ class PollerService:
         """Return the latest error message per upstream source, if any."""
         return dict(self._last_errors)
 
-    async def poll_once(self, *, force: bool = False) -> PollResult:
+    async def poll_once(
+        self,
+        *,
+        force: bool = False,
+        zip_code: str | None = None,
+        monitoring_location_id: str | None = None,
+    ) -> PollResult:
         """Poll AirNow and USGS concurrently, persist new readings, and isolate failures."""
+        resolved_zip = (
+            zip_code if zip_code is not None else self._settings.target_zip_code
+        ).strip()
+        if not resolved_zip:
+            raise ValueError("AirNow zip_code must not be blank.")
+
+        resolved_location_id = (
+            monitoring_location_id
+            if monitoring_location_id is not None
+            else self._settings.usgs_monitoring_location_id
+        ).strip()
+        if not resolved_location_id:
+            raise ValueError("USGS monitoring_location_id must not be blank.")
+
         async with self._poll_lock:
-            airnow_key = f"airnow:{self._settings.target_zip_code}"
-            usgs_key = f"usgs:{self._settings.usgs_monitoring_location_id}"
+            airnow_key = f"airnow:{resolved_zip}"
+            usgs_key = f"usgs:{resolved_location_id}"
 
             (
                 (airnow_readings, airnow_cached, airnow_err),
@@ -75,13 +96,16 @@ class PollerService:
                 self._fetch_source(
                     "airnow",
                     airnow_key,
-                    self._airnow.fetch_current_observations,
+                    partial(self._airnow.fetch_current_observations, zip_code=resolved_zip),
                     force=force,
                 ),
                 self._fetch_source(
                     "usgs",
                     usgs_key,
-                    self._usgs.fetch_latest_readings,
+                    partial(
+                        self._usgs.fetch_latest_readings,
+                        monitoring_location_id=resolved_location_id,
+                    ),
                     force=force,
                 ),
             )
@@ -128,6 +152,7 @@ class PollerService:
         """Return `(readings, from_cache, error_message)` for a single upstream source."""
         if not force and cache_key in self._cache:
             logger.debug("TTL cache hit for %s", source)
+            self._last_errors[source] = None
             return list(self._cache[cache_key]), True, None
 
         try:

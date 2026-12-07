@@ -100,11 +100,23 @@ class USGSClient:
         self._settings = settings
         self._http_client = http_client
 
-    async def fetch_latest_readings(self) -> list[SensorReading]:
-        """Fetch and normalize latest USGS continuous readings for the configured station."""
+    async def fetch_latest_readings(
+        self,
+        *,
+        monitoring_location_id: str | None = None,
+    ) -> list[SensorReading]:
+        """Fetch and normalize latest USGS continuous readings for the target station."""
+        resolved_location_id = (
+            monitoring_location_id
+            if monitoring_location_id is not None
+            else self._settings.usgs_monitoring_location_id
+        ).strip()
+        if not resolved_location_id:
+            raise ValueError("USGS monitoring_location_id must not be blank.")
+
         params: dict[str, Any] = {
             "f": "json",
-            "monitoring_location_id": self._settings.usgs_monitoring_location_id,
+            "monitoring_location_id": resolved_location_id,
             "limit": 50,
         }
         headers: dict[str, str] = {}
@@ -137,7 +149,7 @@ class USGSClient:
         for feature in features:
             reading = _parse_feature(
                 feature,
-                default_station_id=self._settings.usgs_monitoring_location_id,
+                default_station_id=resolved_location_id,
             )
             if reading is not None:
                 readings.append(reading)
