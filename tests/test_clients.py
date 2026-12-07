@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -34,6 +35,11 @@ class TestAirNowClient:
         readings = await client.fetch_current_observations()
 
         assert route.called
+        sent_params = route.calls[0].request.url.params
+        assert sent_params["format"] == "application/json"
+        assert sent_params["zipCode"] == "19104"
+        assert sent_params["API_KEY"] == "test-airnow-secret"
+        assert "distance" not in sent_params
         assert len(readings) == 2
         pm25, ozone = readings
         assert pm25.source == "airnow"
@@ -45,6 +51,168 @@ class TestAirNowClient:
         assert pm25.recorded_at == datetime(2026, 12, 3, 19, 0, tzinfo=UTC)
         assert ozone.metric == "O3"
         assert ozone.value == 31.0
+
+    @respx.mock
+    async def test_fetch_2026_spec_camelcase_and_ozone_mapping(
+        self,
+        test_settings: Settings,
+    ) -> None:
+        payload = [
+            {
+                "dateObserved": "2026-12-03",
+                "hourObserved": "15:00",
+                "localTimeZone": "EST",
+                "reportingAreaName": "Philadelphia",
+                "siteID": "421010055",
+                "parameterName": "PM2.5",
+                "nowcastAQI": 55,
+                "aqiCategoryName": "Moderate",
+            },
+            {
+                "dateObserved": "2026-12-03",
+                "hourObserved": "15:00",
+                "localTimeZone": "EST",
+                "reportingAreaName": "Philadelphia",
+                "siteID": "421010055",
+                "parameterName": "OZONE",
+                "nowcastAQI": None,
+                "aqi": 41,
+                "aqiCategoryName": "Good",
+            },
+        ]
+        route = respx.get(AIRNOW_OBSERVATION_URL).mock(
+            return_value=httpx.Response(200, json=payload)
+        )
+
+        readings = await AirNowClient(test_settings).fetch_current_observations(zip_code="19104")
+
+        assert route.called
+        assert "distance" not in route.calls[0].request.url.params
+        assert len(readings) == 2
+        pm25, ozone = readings
+        assert pm25.metric == "PM2.5"
+        assert pm25.value == 55.0
+        # 15:00 EST (-05:00) == 20:00 UTC
+        assert pm25.recorded_at == datetime(2026, 12, 3, 20, 0, tzinfo=UTC)
+        assert ozone.metric == "O3"
+        assert ozone.value == 41.0
+
+    @respx.mock
+    async def test_fetch_by_lat_lon_omits_zip_and_distance(
+        self,
+        test_settings: Settings,
+    ) -> None:
+        payload = [
+            {
+                "dateObserved": "2026-12-03",
+                "hourObserved": "14:00",
+                "localTimeZone": "PST",
+                "parameterName": "PM2.5",
+                "nowcastAQI": 29,
+            }
+        ]
+        route = respx.get(AIRNOW_OBSERVATION_URL).mock(
+            return_value=httpx.Response(200, json=payload)
+        )
+
+        client = AirNowClient(test_settings, latitude=37.7749, longitude=-122.4194)
+        readings = await client.fetch_current_observations()
+
+        assert route.called
+        sent_params = route.calls[0].request.url.params
+        assert sent_params["latitude"] == "37.7749"
+        assert sent_params["longitude"] == "-122.4194"
+        assert "zipCode" not in sent_params
+        assert "distance" not in sent_params
+        assert len(readings) == 1
+        assert readings[0].station_id == "37.7749,-122.4194"
+        # 14:00 PST (-08:00) == 22:00 UTC
+        assert readings[0].recorded_at == datetime(2026, 12, 3, 22, 0, tzinfo=UTC)
+
+        # Explicit per-call override also works cleanly
+        await client.fetch_current_observations(latitude=39.95, longitude=-75.16)
+        override_params = route.calls[1].request.url.params
+        assert override_params["latitude"] == "39.95"
+        assert override_params["longitude"] == "-75.16"
+        assert "zipCode" not in override_params
+
+    async def test_invalid_location_arguments_raise_value_error(
+        self,
+        test_settings: Settings,
+    ) -> None:
+        with pytest.raises(ValueError, match="latitude and longitude"):
+            AirNowClient(test_settings, latitude=39.95)
+
+        client = AirNowClient(test_settings)
+        with pytest.raises(ValueError, match="latitude and longitude"):
+            await client.fetch_current_observations(longitude=-75.16)
+        with pytest.raises(ValueError, match="not both"):
+            await client.fetch_current_observations(
+                zip_code="19104",
+                latitude=39.95,
+                longitude=-75.16,
+            )
+        with pytest.raises(ValueError, match="between -90 and 90"):
+            await client.fetch_current_observations(latitude=95.0, longitude=-75.16)
+
+    @pytest.mark.parametrize(
+        ("status_code", "expected_fragment"),
+        [
+            (410, "HTTP 410"),
+            (401, "HTTP 401"),
+            (403, "HTTP 403"),
+        ],
+    )
+    @respx.mock
+    async def test_http_410_401_403_logs_actionable_message_without_leaking_key(
+        self,
+        test_settings: Settings,
+        caplog: pytest.LogCaptureFixture,
+        status_code: int,
+        expected_fragment: str,
+    ) -> None:
+        respx.get(AIRNOW_OBSERVATION_URL).mock(
+            return_value=httpx.Response(
+                status_code,
+                json={"WebServiceError": [{"Message": "Error"}]},
+            )
+        )
+
+        with (
+            caplog.at_level(logging.ERROR, logger="app.clients.airnow"),
+            pytest.raises(UpstreamAPIError) as exc_info,
+        ):
+            await AirNowClient(test_settings).fetch_current_observations()
+
+        assert exc_info.value.status_code == status_code
+        assert expected_fragment in str(exc_info.value)
+        assert expected_fragment in caplog.text
+        assert "docs.airnowapi.org" in caplog.text
+        assert "test-airnow-secret" not in caplog.text
+        assert "test-airnow-secret" not in str(exc_info.value)
+
+    @respx.mock
+    async def test_web_service_error_dict_raises_without_leaking_key(
+        self,
+        test_settings: Settings,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        respx.get(AIRNOW_OBSERVATION_URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={"WebServiceError": [{"Message": "Invalid API key"}]},
+            )
+        )
+
+        with (
+            caplog.at_level(logging.ERROR, logger="app.clients.airnow"),
+            pytest.raises(UpstreamAPIError) as exc_info,
+        ):
+            await AirNowClient(test_settings).fetch_current_observations()
+
+        assert "Invalid API key" in str(exc_info.value)
+        assert "test-airnow-secret" not in str(exc_info.value)
+        assert "test-airnow-secret" not in caplog.text
 
     @respx.mock
     async def test_skips_null_negative_and_invalid_readings(

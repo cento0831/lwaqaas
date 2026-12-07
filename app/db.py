@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import aiosqlite
@@ -26,6 +27,12 @@ CREATE TABLE IF NOT EXISTS sensor_readings (
 CREATE INDEX IF NOT EXISTS idx_readings_lookup
     ON sensor_readings(source, station_id, metric, recorded_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_readings_recorded_at
+    ON sensor_readings(recorded_at ASC, source, metric);
+
+CREATE INDEX IF NOT EXISTS idx_readings_source_ingested
+    ON sensor_readings(source, ingested_at DESC);
+
 CREATE TABLE IF NOT EXISTS anomalies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     reading_id INTEGER NOT NULL,
@@ -44,6 +51,15 @@ CREATE TABLE IF NOT EXISTS anomalies (
 
 CREATE INDEX IF NOT EXISTS idx_anomalies_recent
     ON anomalies(detected_at DESC, source, metric);
+
+CREATE INDEX IF NOT EXISTS idx_anomalies_dedup
+    ON anomalies(source, station_id, metric, detected_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_anomalies_severity
+    ON anomalies(severity, detected_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_anomalies_reading_id
+    ON anomalies(reading_id);
 """
 
 _INSERT_READING_SQL = """
@@ -83,9 +99,14 @@ class Database:
         """Open the SQLite connection and configure pragmas."""
         if self._conn is not None:
             return
+        if self._db_path != ":memory:" and not self._db_path.startswith("file:"):
+            parent = Path(self._db_path).parent
+            if parent != Path("."):
+                parent.mkdir(parents=True, exist_ok=True)
         conn = await aiosqlite.connect(self._db_path)
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA foreign_keys = ON;")
+        await conn.execute("PRAGMA busy_timeout = 5000;")
         if self._db_path != ":memory:":
             await conn.execute("PRAGMA journal_mode = WAL;")
         self._conn = conn
@@ -121,38 +142,42 @@ class Database:
         now_iso = datetime.now(UTC).isoformat()
         inserted: list[SensorReading] = []
 
-        for reading in readings:
-            recorded_iso = ensure_utc(reading.recorded_at).isoformat()
-            ingested_iso = (
-                ensure_utc(reading.ingested_at).isoformat()
-                if reading.ingested_at is not None
-                else now_iso
-            )
-            cursor = await self.conn.execute(
-                _INSERT_READING_SQL,
-                (
-                    reading.source,
-                    reading.station_id,
-                    reading.metric,
-                    reading.value,
-                    reading.unit,
-                    recorded_iso,
-                    ingested_iso,
-                ),
-            )
-            row = await cursor.fetchone()
-            await cursor.close()
-            if row is not None:
-                inserted.append(
-                    reading.model_copy(
-                        update={
-                            "id": int(row["id"]),
-                            "ingested_at": datetime.fromisoformat(row["ingested_at"]),
-                        }
-                    )
+        try:
+            for reading in readings:
+                recorded_iso = ensure_utc(reading.recorded_at).isoformat()
+                ingested_iso = (
+                    ensure_utc(reading.ingested_at).isoformat()
+                    if reading.ingested_at is not None
+                    else now_iso
                 )
+                cursor = await self.conn.execute(
+                    _INSERT_READING_SQL,
+                    (
+                        reading.source,
+                        reading.station_id,
+                        reading.metric,
+                        reading.value,
+                        reading.unit,
+                        recorded_iso,
+                        ingested_iso,
+                    ),
+                )
+                row = await cursor.fetchone()
+                await cursor.close()
+                if row is not None:
+                    inserted.append(
+                        reading.model_copy(
+                            update={
+                                "id": int(row["id"]),
+                                "ingested_at": datetime.fromisoformat(row["ingested_at"]),
+                            }
+                        )
+                    )
 
-        await self.conn.commit()
+            await self.conn.commit()
+        except Exception:
+            await self.conn.rollback()
+            raise
         return inserted
 
     async def get_readings(
@@ -160,6 +185,9 @@ class Database:
         source: SourceType | None = None,
         metric: str | None = None,
         since: datetime | None = None,
+        station_id: str | None = None,
+        zip_code: str | None = None,
+        monitoring_location_id: str | None = None,
     ) -> list[SensorReading]:
         """Fetch chronological sensor readings matching optional filters."""
         clauses: list[str] = []
@@ -174,6 +202,13 @@ class Database:
         if since is not None:
             clauses.append("recorded_at >= ?")
             params.append(ensure_utc(since).isoformat())
+        _append_location_filters(
+            clauses,
+            params,
+            station_id=station_id,
+            zip_code=zip_code,
+            monitoring_location_id=monitoring_location_id,
+        )
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         query = (
@@ -310,25 +345,29 @@ class Database:
     async def insert_anomaly(self, anomaly: Anomaly) -> Anomaly:
         """Persist a detected anomaly and return it with its assigned database ID."""
         detected_iso = ensure_utc(anomaly.detected_at).isoformat()
-        cursor = await self.conn.execute(
-            _INSERT_ANOMALY_SQL,
-            (
-                anomaly.reading_id,
-                anomaly.source,
-                anomaly.station_id,
-                anomaly.metric,
-                anomaly.value,
-                anomaly.rolling_mean,
-                anomaly.rolling_std,
-                anomaly.z_score,
-                anomaly.severity,
-                anomaly.reason,
-                detected_iso,
-            ),
-        )
-        row = await cursor.fetchone()
-        await cursor.close()
-        await self.conn.commit()
+        try:
+            cursor = await self.conn.execute(
+                _INSERT_ANOMALY_SQL,
+                (
+                    anomaly.reading_id,
+                    anomaly.source,
+                    anomaly.station_id,
+                    anomaly.metric,
+                    anomaly.value,
+                    anomaly.rolling_mean,
+                    anomaly.rolling_std,
+                    anomaly.z_score,
+                    anomaly.severity,
+                    anomaly.reason,
+                    detected_iso,
+                ),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            await self.conn.commit()
+        except Exception:
+            await self.conn.rollback()
+            raise
         if row is None:
             raise RuntimeError("Inserting anomaly did not return a row.")
         return anomaly.model_copy(
@@ -343,8 +382,13 @@ class Database:
         source: SourceType | None = None,
         severity: SeverityType | None = None,
         limit: int = 50,
+        station_id: str | None = None,
+        zip_code: str | None = None,
+        monitoring_location_id: str | None = None,
     ) -> list[Anomaly]:
         """Fetch recorded anomalies ordered newest-first with optional filters."""
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
         clauses: list[str] = []
         params: list[Any] = []
 
@@ -354,6 +398,13 @@ class Database:
         if severity is not None:
             clauses.append("severity = ?")
             params.append(severity)
+        _append_location_filters(
+            clauses,
+            params,
+            station_id=station_id,
+            zip_code=zip_code,
+            monitoring_location_id=monitoring_location_id,
+        )
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
@@ -366,6 +417,30 @@ class Database:
         rows = await cursor.fetchall()
         await cursor.close()
         return [_row_to_anomaly(row) for row in rows]
+
+
+def _append_location_filters(
+    clauses: list[str],
+    params: list[Any],
+    *,
+    station_id: str | None,
+    zip_code: str | None,
+    monitoring_location_id: str | None,
+) -> None:
+    """Append parameterized SQL clauses for station and per-source location filters."""
+    if station_id is not None:
+        clauses.append("station_id = ?")
+        params.append(station_id)
+
+    loc_branches: list[str] = []
+    if zip_code is not None:
+        loc_branches.append("(source = 'airnow' AND station_id = ?)")
+        params.append(zip_code)
+    if monitoring_location_id is not None:
+        loc_branches.append("(source = 'usgs' AND station_id = ?)")
+        params.append(monitoring_location_id)
+    if loc_branches:
+        clauses.append(f"({' OR '.join(loc_branches)})")
 
 
 def _row_to_anomaly(row: aiosqlite.Row) -> Anomaly:
