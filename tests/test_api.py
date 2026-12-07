@@ -258,6 +258,7 @@ class TestReadingsAndAnomaliesRoutes:
         assert default_resp.status_code == 200
         assert len(default_resp.json()) == 4
 
+        # Blank location filters are ignored cleanly
         # Blank location filters are ignored like blank metric
         blank_resp = await api_client.get(
             "/readings",
