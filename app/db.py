@@ -8,7 +8,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.models import SensorReading, SourceType, ensure_utc
+from app.models import Anomaly, SensorReading, SeverityType, SourceType, ensure_utc
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS sensor_readings (
@@ -53,6 +53,15 @@ INSERT INTO sensor_readings (
 VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(source, station_id, metric, recorded_at) DO NOTHING
 RETURNING id, ingested_at;
+"""
+
+_INSERT_ANOMALY_SQL = """
+INSERT INTO anomalies (
+    reading_id, source, station_id, metric, value,
+    rolling_mean, rolling_std, z_score, severity, reason, detected_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, detected_at;
 """
 
 
@@ -222,3 +231,156 @@ class Database:
             return True
         except Exception:
             return False
+
+    async def get_rolling_window_values(
+        self,
+        *,
+        source: SourceType,
+        station_id: str,
+        metric: str,
+        window_start: datetime,
+        window_end: datetime,
+        exclude_reading_id: int,
+    ) -> list[float]:
+        """Return historical reading values in `[window_start, window_end)` excluding one ID."""
+        query = """
+            SELECT value
+            FROM sensor_readings
+            WHERE source = ?
+              AND station_id = ?
+              AND metric = ?
+              AND id != ?
+              AND recorded_at >= ?
+              AND recorded_at < ?
+            ORDER BY recorded_at ASC, id ASC;
+        """
+        cursor = await self.conn.execute(
+            query,
+            (
+                source,
+                station_id,
+                metric,
+                exclude_reading_id,
+                ensure_utc(window_start).isoformat(),
+                ensure_utc(window_end).isoformat(),
+            ),
+        )
+        rows = await cursor.fetchall()
+        await cursor.close()
+        return [float(row["value"]) for row in rows]
+
+    async def get_latest_anomaly_in_window(
+        self,
+        *,
+        source: SourceType,
+        station_id: str,
+        metric: str,
+        since: datetime,
+        until: datetime,
+    ) -> Anomaly | None:
+        """Return the most recent anomaly for a sensor stream within `[since, until]`."""
+        query = """
+            SELECT id, reading_id, source, station_id, metric, value,
+                   rolling_mean, rolling_std, z_score, severity, reason, detected_at
+            FROM anomalies
+            WHERE source = ?
+              AND station_id = ?
+              AND metric = ?
+              AND detected_at >= ?
+              AND detected_at <= ?
+            ORDER BY detected_at DESC, id DESC
+            LIMIT 1;
+        """
+        cursor = await self.conn.execute(
+            query,
+            (
+                source,
+                station_id,
+                metric,
+                ensure_utc(since).isoformat(),
+                ensure_utc(until).isoformat(),
+            ),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        if row is None:
+            return None
+        return _row_to_anomaly(row)
+
+    async def insert_anomaly(self, anomaly: Anomaly) -> Anomaly:
+        """Persist a detected anomaly and return it with its assigned database ID."""
+        detected_iso = ensure_utc(anomaly.detected_at).isoformat()
+        cursor = await self.conn.execute(
+            _INSERT_ANOMALY_SQL,
+            (
+                anomaly.reading_id,
+                anomaly.source,
+                anomaly.station_id,
+                anomaly.metric,
+                anomaly.value,
+                anomaly.rolling_mean,
+                anomaly.rolling_std,
+                anomaly.z_score,
+                anomaly.severity,
+                anomaly.reason,
+                detected_iso,
+            ),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        await self.conn.commit()
+        if row is None:
+            raise RuntimeError("Inserting anomaly did not return a row.")
+        return anomaly.model_copy(
+            update={
+                "id": int(row["id"]),
+                "detected_at": datetime.fromisoformat(row["detected_at"]),
+            }
+        )
+
+    async def get_anomalies(
+        self,
+        source: SourceType | None = None,
+        severity: SeverityType | None = None,
+        limit: int = 50,
+    ) -> list[Anomaly]:
+        """Fetch recorded anomalies ordered newest-first with optional filters."""
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        if source is not None:
+            clauses.append("source = ?")
+            params.append(source)
+        if severity is not None:
+            clauses.append("severity = ?")
+            params.append(severity)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        query = (
+            "SELECT id, reading_id, source, station_id, metric, value, "
+            "rolling_mean, rolling_std, z_score, severity, reason, detected_at "
+            f"FROM anomalies {where_sql} ORDER BY detected_at DESC, id DESC LIMIT ?;"
+        )
+        cursor = await self.conn.execute(query, tuple(params))
+        rows = await cursor.fetchall()
+        await cursor.close()
+        return [_row_to_anomaly(row) for row in rows]
+
+
+def _row_to_anomaly(row: aiosqlite.Row) -> Anomaly:
+    """Convert a SQLite row into an `Anomaly` domain model."""
+    return Anomaly(
+        id=int(row["id"]),
+        reading_id=int(row["reading_id"]),
+        source=row["source"],
+        station_id=row["station_id"],
+        metric=row["metric"],
+        value=float(row["value"]),
+        rolling_mean=(float(row["rolling_mean"]) if row["rolling_mean"] is not None else None),
+        rolling_std=float(row["rolling_std"]) if row["rolling_std"] is not None else None,
+        z_score=float(row["z_score"]) if row["z_score"] is not None else None,
+        severity=row["severity"],
+        reason=row["reason"],
+        detected_at=datetime.fromisoformat(row["detected_at"]),
+    )

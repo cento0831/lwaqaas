@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LWAQAAS — Local Water &amp; Air Quality Anomaly Dashboard</title>
+  <link rel="alternate" type="application/rss+xml" title="LWAQAAS Anomaly Alerts" href="/rss" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-alt: #273549;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --crit: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 1.5rem;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .subtitle {
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      border-radius: 0.5rem;
+      padding: 0.55rem 1rem;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    button.primary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    a.rss-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 0.5rem 0.9rem;
+      font-size: 0.875rem;
+      font-weight: 500;
+      text-decoration: none;
+    }
+
+    a.rss-link:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .banner {
+      display: none;
+      padding: 0.7rem 1rem;
+      border-radius: 0.5rem;
+      font-size: 0.875rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .banner.visible {
+      display: block;
+    }
+
+    .banner.ok {
+      border-color: rgba(34, 197, 94, 0.5);
+    }
+
+    .banner.partial {
+      border-color: rgba(245, 158, 11, 0.6);
+    }
+
+    .banner.failed {
+      border-color: rgba(239, 68, 68, 0.6);
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1rem;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1rem 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .card-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .card-value {
+      font-size: 1.65rem;
+      font-weight: 700;
+    }
+
+    .card-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+
+    .badge.ok {
+      background: rgba(34, 197, 94, 0.18);
+      color: var(--ok);
+    }
+
+    .badge.degraded,
+    .badge.warning {
+      background: rgba(245, 158, 11, 0.18);
+      color: var(--warn);
+    }
+
+    .badge.error,
+    .badge.critical {
+      background: rgba(239, 68, 68, 0.2);
+      color: var(--crit);
+    }
+
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 1rem;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1rem 1.15rem;
+    }
+
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 0.85rem;
+    }
+
+    .panel-title {
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    select {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      padding: 0.3rem 0.55rem;
+      font-size: 0.85rem;
+    }
+
+    .chart-wrap {
+      position: relative;
+      height: 280px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 0.6rem 0.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .empty-state {
+      color: var(--muted);
+      font-size: 0.875rem;
+      padding: 0.75rem 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>LWAQAAS Environmental Monitor</h1>
+        <p class="subtitle">Local Air Quality (AirNow) &amp; Water Quality (USGS OGC v1) — 24h Rolling Anomaly Detection</p>
+      </div>
+      <div class="actions">
+        <button id="refresh-btn" class="primary" type="button">Refresh Now</button>
+        <a class="rss-link" href="/rss" target="_blank" rel="noopener">RSS Feed</a>
+      </div>
+    </header>
+
+    <div id="poll-banner" class="banner" role="status" aria-live="polite"></div>
+
+    <section class="cards" aria-label="Status summary">
+      <article class="card">
+        <span class="card-label">Latest Air Quality (AQI)</span>
+        <span id="card-aqi-value" class="card-value">--</span>
+        <span id="card-aqi-meta" class="card-meta">Waiting for readings...</span>
+      </article>
+
+      <article class="card">
+        <span class="card-label">Latest Streamflow / Water Temp</span>
+        <span id="card-water-value" class="card-value">--</span>
+        <span id="card-water-meta" class="card-meta">Waiting for readings...</span>
+      </article>
+
+      <article class="card">
+        <span class="card-label">Active Alerts</span>
+        <span id="card-alerts-value" class="card-value">0</span>
+        <span id="card-alerts-meta" class="card-meta">No anomalies recorded</span>
+      </article>
+
+      <article class="card">
+        <span class="card-label">System Health</span>
+        <span id="card-health-value" class="card-value"><span class="badge ok">Loading</span></span>
+        <span id="card-health-meta" class="card-meta">Checking database and upstream polls...</span>
+      </article>
+    </section>
+
+    <section class="charts" aria-label="Time-series charts">
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Air Quality AQI (Last 24h)</h2>
+          <span class="subtitle">Red markers indicate flagged anomalies</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="air-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Water Quality (Last 24h)</h2>
+          <label>
+            <select id="water-metric-select" aria-label="Select USGS water metric">
+              <option value="streamflow">Streamflow (ft3/s)</option>
+              <option value="water_temp">Water Temp (deg C)</option>
+              <option value="gage_height">Gage Height (ft)</option>
+              <option value="turbidity">Turbidity (FNU)</option>
+            </select>
+          </label>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="water-chart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Recent anomalies">
+      <div class="panel-header">
+        <h2 class="panel-title">Recent Anomaly Alerts</h2>
+        <span class="subtitle">Newest alerts first</span>
+      </div>
+      <div id="anomalies-container">
+        <p class="empty-state">Loading anomaly history...</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const AIR_METRICS = [
+      { key: "PM2.5", color: "#38bdf8" },
+      { key: "O3", color: "#34d399" },
+      { key: "PM10", color: "#a78bfa" },
+    ];
+
+    let airChart = null;
+    let waterChart = null;
+    let cachedReadings = [];
+    let cachedAnomalies = [];
+
+    function formatTimeLabel(ms) {
+      return new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(ms));
+    }
+
+    function formatShortTime(isoStr) {
+      if (!isoStr) return "never";
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return isoStr;
+      return d.toLocaleString();
+    }
+
+    function buildChartOptions(yTitle) {
+      return {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "nearest", intersect: false },
+        plugins: {
+          legend: { labels: { color: "#cbd5e1" } },
+          tooltip: {
+            callbacks: {
+              title(items) {
+                if (!items.length) return "";
+                return formatTimeLabel(items[0].parsed.x);
+              },
+              label(ctx) {
+                const raw = ctx.raw || {};
+                if (raw.reason) {
+                  return `${ctx.dataset.label}: ${raw.y} (${raw.severity.toUpperCase()} — ${raw.reason})`;
+                }
+                return `${ctx.dataset.label}: ${raw.y}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            type: "linear",
+            ticks: {
+              color: "#94a3b8",
+              maxTicksLimit: 6,
+              callback(val) {
+                return new Intl.DateTimeFormat(undefined, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }).format(new Date(val));
+              },
+            },
+            grid: { color: "rgba(148, 163, 184, 0.12)" },
+          },
+          y: {
+            title: { display: true, text: yTitle, color: "#94a3b8" },
+            ticks: { color: "#94a3b8" },
+            grid: { color: "rgba(148, 163, 184, 0.12)" },
+          },
+        },
+      };
+    }
+
+    function mapAnomaliesToPoints(anomalies, readingsById, sourceFilter, metricFilter) {
+      return anomalies
+        .filter((a) => a.source === sourceFilter && (!metricFilter || a.metric === metricFilter))
+        .map((a) => {
+          const linked = readingsById.get(a.reading_id);
+          const ts = linked ? linked.recorded_at : a.detected_at;
+          return {
+            x: new Date(ts).getTime(),
+            y: a.value,
+            severity: a.severity,
+            reason: a.reason,
+          };
+        })
+        .filter((pt) => Number.isFinite(pt.x));
+    }
+
+    function renderAirChart(readings, anomalies, readingsById) {
+      const airReadings = readings.filter((r) => r.source === "airnow");
+      const datasets = AIR_METRICS.map(({ key, color }) => {
+        const points = airReadings
+          .filter((r) => r.metric === key)
+          .map((r) => ({ x: new Date(r.recorded_at).getTime(), y: r.value }));
+        return {
+          label: key,
+          data: points,
+          borderColor: color,
+          backgroundColor: color,
+          tension: 0.25,
+          pointRadius: 3,
+        };
+      }).filter((ds) => ds.data.length > 0);
+
+      const anomalyPoints = mapAnomaliesToPoints(anomalies, readingsById, "airnow", null);
+      datasets.push({
+        label: "Anomaly",
+        data: anomalyPoints,
+        showLine: false,
+        borderColor: "#ffffff",
+        borderWidth: 1.5,
+        backgroundColor: "#ef4444",
+        pointRadius: 7,
+        pointHoverRadius: 9,
+      });
+
+      const ctx = document.getElementById("air-chart").getContext("2d");
+      if (airChart) airChart.destroy();
+      airChart = new Chart(ctx, {
+        type: "line",
+        data: { datasets },
+        options: buildChartOptions("AQI"),
+      });
+    }
+
+    function renderWaterChart(readings, anomalies, readingsById) {
+      const selectEl = document.getElementById("water-metric-select");
+      const selectedMetric = selectEl.value;
+      const waterReadings = readings.filter(
+        (r) => r.source === "usgs" && r.metric === selectedMetric
+      );
+      const unit = waterReadings.length ? waterReadings[waterReadings.length - 1].unit : selectedMetric;
+
+      const datasets = [
+        {
+          label: selectedMetric,
+          data: waterReadings.map((r) => ({ x: new Date(r.recorded_at).getTime(), y: r.value })),
+          borderColor: "#38bdf8",
+          backgroundColor: "#38bdf8",
+          tension: 0.25,
+          pointRadius: 3,
+        },
+        {
+          label: "Anomaly",
+          data: mapAnomaliesToPoints(anomalies, readingsById, "usgs", selectedMetric),
+          showLine: false,
+          borderColor: "#ffffff",
+          borderWidth: 1.5,
+          backgroundColor: "#ef4444",
+          pointRadius: 7,
+          pointHoverRadius: 9,
+        },
+      ];
+
+      const ctx = document.getElementById("water-chart").getContext("2d");
+      if (waterChart) waterChart.destroy();
+      waterChart = new Chart(ctx, {
+        type: "line",
+        data: { datasets },
+        options: buildChartOptions(unit),
+      });
+    }
+
+    function updateCards(health, readings, anomalies) {
+      const airReadings = readings.filter((r) => r.source === "airnow");
+      const aqiValEl = document.getElementById("card-aqi-value");
+      const aqiMetaEl = document.getElementById("card-aqi-meta");
+      if (airReadings.length) {
+        const latestAir = airReadings[airReadings.length - 1];
+        aqiValEl.textContent = `${latestAir.value} AQI`;
+        aqiMetaEl.textContent = `${latestAir.metric} · ZIP ${latestAir.station_id} · ${formatShortTime(latestAir.recorded_at)}`;
+      } else {
+        aqiValEl.textContent = "--";
+        aqiMetaEl.textContent = "No AirNow readings in last 24h";
+      }
+
+      const usgsReadings = readings.filter((r) => r.source === "usgs");
+      const waterValEl = document.getElementById("card-water-value");
+      const waterMetaEl = document.getElementById("card-water-meta");
+      if (usgsReadings.length) {
+        const latestFlow = [...usgsReadings].reverse().find((r) => r.metric === "streamflow");
+        const latestTemp = [...usgsReadings].reverse().find((r) => r.metric === "water_temp");
+        const primary = latestFlow || latestTemp || usgsReadings[usgsReadings.length - 1];
+        waterValEl.textContent = `${primary.value} ${primary.unit}`;
+        const tempSummary = latestTemp ? ` · Temp ${latestTemp.value} ${latestTemp.unit}` : "";
+        waterMetaEl.textContent = `${primary.metric}${tempSummary} · ${formatShortTime(primary.recorded_at)}`;
+      } else {
+        waterValEl.textContent = "--";
+        waterMetaEl.textContent = "No USGS readings in last 24h";
+      }
+
+      const alertsValEl = document.getElementById("card-alerts-value");
+      const alertsMetaEl = document.getElementById("card-alerts-meta");
+      const criticalCount = anomalies.filter((a) => a.severity === "critical").length;
+      const warningCount = anomalies.filter((a) => a.severity === "warning").length;
+      alertsValEl.textContent = String(anomalies.length);
+      alertsMetaEl.textContent = anomalies.length
+        ? `${criticalCount} critical · ${warningCount} warning`
+        : "No anomalies detected";
+
+      const healthValEl = document.getElementById("card-health-value");
+      const healthMetaEl = document.getElementById("card-health-meta");
+      healthValEl.replaceChildren();
+      const badge = document.createElement("span");
+      badge.className = `badge ${health.status}`;
+      badge.textContent = health.status;
+      healthValEl.appendChild(badge);
+      healthMetaEl.textContent = `DB: ${health.database_ok ? "connected" : "error"} · ${health.total_readings} total readings`;
+    }
+
+    function renderAnomaliesTable(anomalies) {
+      const container = document.getElementById("anomalies-container");
+      container.replaceChildren();
+
+      if (!anomalies.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "No anomalies detected yet.";
+        container.appendChild(empty);
+        return;
+      }
+
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      const headerRow = document.createElement("tr");
+      ["Severity", "Source", "Metric", "Value", "Z-Score", "Reason", "Detected At"].forEach((col) => {
+        const th = document.createElement("th");
+        th.textContent = col;
+        headerRow.appendChild(th);
+      });
+      thead.appendChild(headerRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      anomalies.slice(0, 20).forEach((anomaly) => {
+        const tr = document.createElement("tr");
+
+        const sevTd = document.createElement("td");
+        const sevBadge = document.createElement("span");
+        sevBadge.className = `badge ${anomaly.severity}`;
+        sevBadge.textContent = anomaly.severity;
+        sevTd.appendChild(sevBadge);
+        tr.appendChild(sevTd);
+
+        const cells = [
+          `${anomaly.source} (${anomaly.station_id})`,
+          anomaly.metric,
+          String(anomaly.value),
+          anomaly.z_score !== null ? anomaly.z_score.toFixed(2) : "—",
+          anomaly.reason,
+          formatShortTime(anomaly.detected_at),
+        ];
+        cells.forEach((text) => {
+          const td = document.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+
+      table.appendChild(tbody);
+      container.appendChild(table);
+    }
+
+    async function loadDashboard() {
+      const [healthRes, readingsRes, anomaliesRes] = await Promise.all([
+        fetch("/health"),
+        fetch("/readings?hours=24"),
+        fetch("/anomalies?limit=50"),
+      ]);
+
+      if (!healthRes.ok || !readingsRes.ok || !anomaliesRes.ok) {
+        throw new Error("Failed to fetch dashboard data from API.");
+      }
+
+      const [health, readings, anomalies] = await Promise.all([
+        healthRes.json(),
+        readingsRes.json(),
+        anomaliesRes.json(),
+      ]);
+
+      cachedReadings = readings;
+      cachedAnomalies = anomalies;
+
+      const readingsById = new Map(readings.map((r) => [r.id, r]));
+      updateCards(health, readings, anomalies);
+      renderAirChart(readings, anomalies, readingsById);
+      renderWaterChart(readings, anomalies, readingsById);
+      renderAnomaliesTable(anomalies);
+    }
+
+    async function handleRefreshClick() {
+      const btn = document.getElementById("refresh-btn");
+      const banner = document.getElementById("poll-banner");
+      btn.disabled = true;
+      btn.textContent = "Polling...";
+
+      try {
+        const res = await fetch("/poll", { method: "POST" });
+        if (!res.ok) {
+          throw new Error(`Poll failed with HTTP ${res.status}`);
+        }
+        const result = await res.json();
+        banner.className = `banner visible ${result.status}`;
+        const errKeys = Object.keys(result.errors || {});
+        const errText = errKeys.length ? ` | Errors: ${errKeys.join(", ")}` : "";
+        banner.textContent =
+          `Poll ${result.status.toUpperCase()}: fetched ${result.readings_fetched}, ` +
+          `inserted ${result.readings_inserted}, anomalies ${result.anomalies_detected}${errText}`;
+        await loadDashboard();
+      } catch (err) {
+        banner.className = "banner visible failed";
+        banner.textContent = err instanceof Error ? err.message : "Poll request failed.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Refresh Now";
+      }
+    }
+
+    document.getElementById("refresh-btn").addEventListener("click", handleRefreshClick);
+    document.getElementById("water-metric-select").addEventListener("change", () => {
+      const readingsById = new Map(cachedReadings.map((r) => [r.id, r]));
+      renderWaterChart(cachedReadings, cachedAnomalies, readingsById);
+    });
+
+    loadDashboard().catch((err) => {
+      const banner = document.getElementById("poll-banner");
+      banner.className = "banner visible failed";
+      banner.textContent = err instanceof Error ? err.message : "Unable to load dashboard.";
+    });
+  </script>
+</body>
+</html>

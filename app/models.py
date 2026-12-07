@@ -75,6 +75,7 @@ class PollResult(BaseModel):
 
     readings_fetched: int
     readings_inserted: int
+    anomalies_detected: int = 0
     from_cache: dict[str, bool]
     errors: dict[str, str] = Field(default_factory=dict)
     status: Literal["ok", "partial", "failed"]
