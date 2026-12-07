@@ -169,8 +169,14 @@ def create_app(
 
         database_ok = await active_db.check_connectivity()
         if database_ok:
-            total_readings = await active_db.get_total_readings()
-            db_timestamps = await active_db.get_last_poll_timestamps()
+            try:
+                total_readings = await active_db.get_total_readings()
+                db_timestamps = await active_db.get_last_poll_timestamps()
+            except Exception:
+                logger.warning("Database query failed during /health check", exc_info=True)
+                database_ok = False
+                total_readings = 0
+                db_timestamps = {"airnow": None, "usgs": None}
         else:
             total_readings = 0
             db_timestamps = {"airnow": None, "usgs": None}

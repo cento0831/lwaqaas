@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -30,6 +31,13 @@ class SensorReading(BaseModel):
     recorded_at: datetime
     ingested_at: datetime | None = None
 
+    @field_validator("value", mode="after")
+    @classmethod
+    def _validate_finite_value(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("SensorReading value must be finite.")
+        return value
+
     @field_validator("recorded_at", "ingested_at", mode="after")
     @classmethod
     def _normalize_timestamps(cls, value: datetime | None) -> datetime | None:
@@ -53,6 +61,13 @@ class Anomaly(BaseModel):
     severity: SeverityType
     reason: str
     detected_at: datetime
+
+    @field_validator("value", "rolling_mean", "rolling_std", "z_score", mode="after")
+    @classmethod
+    def _validate_finite_floats(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(value):
+            raise ValueError("Anomaly numeric fields must be finite.")
+        return value
 
     @field_validator("detected_at", mode="after")
     @classmethod

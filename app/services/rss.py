@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -14,6 +15,14 @@ RSS_FEED_DESCRIPTION = (
     "Real-time statistical (24h rolling Z-score) and AirNow AQI threshold anomaly alerts "
     "for local air and water quality sensors."
 )
+
+
+_ILLEGAL_XML_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _sanitize_xml_text(value: str) -> str:
+    """Strip ASCII control characters forbidden in XML 1.0 documents."""
+    return _ILLEGAL_XML_CHARS_RE.sub("", value)
 
 
 def _format_rfc2822(dt: datetime) -> str:
@@ -48,7 +57,7 @@ def build_anomalies_rss(
     generated_at: datetime | None = None,
 ) -> str:
     """Serialize up to 20 recent `Anomaly` records into a valid RSS 2.0 XML document."""
-    clean_base = base_url.rstrip("/") or "http://localhost:8000"
+    clean_base = base_url.strip().rstrip("/") or "http://localhost:8000"
     now_utc = ensure_utc(generated_at) if generated_at is not None else datetime.now(UTC)
 
     rss_el = ET.Element("rss", attrib={"version": "2.0"})
@@ -64,7 +73,7 @@ def build_anomalies_rss(
     for anomaly in list(anomalies)[:20]:
         item = ET.SubElement(channel, "item")
         item_id = anomaly.id if anomaly.id is not None else anomaly.reading_id
-        ET.SubElement(item, "title").text = (
+        ET.SubElement(item, "title").text = _sanitize_xml_text(
             f"[{anomaly.severity.upper()}] {anomaly.source.upper()} "
             f"{anomaly.metric} = {anomaly.value:g} ({anomaly.station_id})"
         )
@@ -72,8 +81,10 @@ def build_anomalies_rss(
         guid = ET.SubElement(item, "guid", attrib={"isPermaLink": "false"})
         guid.text = f"lwaqaas-anomaly-{item_id}"
         ET.SubElement(item, "pubDate").text = _format_rfc2822(anomaly.detected_at)
-        ET.SubElement(item, "category").text = anomaly.severity
-        ET.SubElement(item, "description").text = _format_anomaly_description(anomaly)
+        ET.SubElement(item, "category").text = _sanitize_xml_text(anomaly.severity)
+        ET.SubElement(item, "description").text = _sanitize_xml_text(
+            _format_anomaly_description(anomaly)
+        )
 
     ET.indent(rss_el, space="  ")
     xml_body = ET.tostring(rss_el, encoding="unicode")

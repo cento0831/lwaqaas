@@ -259,6 +259,7 @@ class TestReadingsAndAnomaliesRoutes:
         assert len(default_resp.json()) == 4
 
         # Blank location filters are ignored cleanly
+        # Blank location filters are ignored like blank metric
         blank_resp = await api_client.get(
             "/readings",
             params={"station_id": "   ", "zip_code": " ", "monitoring_location_id": ""},

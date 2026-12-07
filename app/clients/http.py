@@ -59,6 +59,8 @@ async def fetch_json_with_retry(
     HTTP 429 (raising `RateLimitError`) and non-retryable 4xx errors. Error messages
     deliberately exclude URLs and query parameters so API keys are never leaked.
     """
+    if max_retries < 1:
+        raise ValueError("max_retries must be >= 1")
     last_error: UpstreamAPIError | None = None
 
     for attempt in range(max_retries):
@@ -116,6 +118,12 @@ async def fetch_json_with_retry(
                 raise UpstreamAPIError(
                     source=source,
                     message=f"{source} client error (HTTP {status})",
+                    status_code=status,
+                )
+            elif not (200 <= status < 300):
+                raise UpstreamAPIError(
+                    source=source,
+                    message=f"{source} unexpected HTTP status (HTTP {status})",
                     status_code=status,
                 )
             else:
