@@ -90,6 +90,76 @@
       cursor: not-allowed;
     }
 
+    button.secondary {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 0.45rem;
+      padding: 0.42rem 0.85rem;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    button.secondary:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    button.secondary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .location-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 0.85rem 1rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 0.85rem;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .field-group label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    input[type="text"] {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      padding: 0.38rem 0.6rem;
+      font-size: 0.85rem;
+      min-width: 150px;
+    }
+
+    input[type="text"]:focus,
+    select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .active-location-tag {
+      margin-left: auto;
+      font-size: 0.8rem;
+      color: var(--muted);
+      align-self: center;
+    }
+
     a.rss-link {
       display: inline-flex;
       align-items: center;
@@ -128,10 +198,41 @@
 
     .banner.partial {
       border-color: rgba(245, 158, 11, 0.6);
+      background: rgba(245, 158, 11, 0.1);
+      color: #fde68a;
     }
 
     .banner.failed {
       border-color: rgba(239, 68, 68, 0.6);
+      background: rgba(239, 68, 68, 0.12);
+      color: #fecaca;
+    }
+
+    .banner.info {
+      border-color: rgba(56, 189, 248, 0.5);
+      background: rgba(56, 189, 248, 0.09);
+      color: #bae6fd;
+    }
+
+    .chart-notice {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 1.25rem;
+      color: var(--muted);
+      font-size: 0.875rem;
+      pointer-events: none;
+    }
+
+    .chart-notice.visible {
+      display: flex;
+    }
+
+    .chart-notice.warn {
+      color: #fde68a;
     }
 
     .cards {
@@ -274,7 +375,48 @@
       </div>
     </header>
 
+    <section class="location-bar" aria-label="Monitoring location selector">
+      <div class="field-group">
+        <label for="location-preset">Location Preset</label>
+        <select id="location-preset" aria-label="Location preset">
+          <option value="19104|USGS-01474500" selected>Philadelphia, PA (19104 / USGS-01474500)</option>
+          <option value="20001|USGS-01646500">Washington, DC (20001 / USGS-01646500)</option>
+          <option value="78701|USGS-08158000">Austin, TX (78701 / USGS-08158000)</option>
+          <option value="98101|USGS-12113000">Seattle, WA (98101 / USGS-12113000)</option>
+          <option value="custom">Custom Location...</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="zip-code-input">AirNow ZIP Code</label>
+        <input
+          id="zip-code-input"
+          type="text"
+          value="19104"
+          maxlength="10"
+          placeholder="e.g. 19104"
+          aria-label="AirNow ZIP Code"
+        />
+      </div>
+
+      <div class="field-group">
+        <label for="usgs-location-input">USGS Site ID</label>
+        <input
+          id="usgs-location-input"
+          type="text"
+          value="USGS-01474500"
+          maxlength="64"
+          placeholder="e.g. USGS-01474500"
+          aria-label="USGS Monitoring Location ID"
+        />
+      </div>
+
+      <button id="apply-location-btn" class="secondary" type="button">Apply &amp; Refresh</button>
+      <span id="active-location-label" class="active-location-tag">Active: ZIP 19104 · USGS-01474500</span>
+    </section>
+
     <div id="poll-banner" class="banner" role="status" aria-live="polite"></div>
+    <div id="source-status-banner" class="banner" role="alert" aria-live="polite"></div>
 
     <section class="cards" aria-label="Status summary">
       <article class="card">
@@ -310,6 +452,7 @@
         </div>
         <div class="chart-wrap">
           <canvas id="air-chart"></canvas>
+          <div id="air-chart-notice" class="chart-notice"></div>
         </div>
       </div>
 
@@ -327,6 +470,7 @@
         </div>
         <div class="chart-wrap">
           <canvas id="water-chart"></canvas>
+          <div id="water-chart-notice" class="chart-notice"></div>
         </div>
       </div>
     </section>
@@ -353,6 +497,104 @@
     let waterChart = null;
     let cachedReadings = [];
     let cachedAnomalies = [];
+    let lastHealth = null;
+    let lastPollResult = null;
+    let activeLocation = {
+      zipCode: "19104",
+      monitoringLocationId: "USGS-01474500",
+    };
+
+    function getSelectedLocation() {
+      const zipCode = document.getElementById("zip-code-input").value.trim();
+      const monitoringLocationId = document.getElementById("usgs-location-input").value.trim();
+      return { zipCode, monitoringLocationId };
+    }
+
+    function syncPresetDropdown(zipCode, monitoringLocationId) {
+      const presetEl = document.getElementById("location-preset");
+      const candidate = `${zipCode}|${monitoringLocationId}`;
+      const match = Array.from(presetEl.options).some((opt) => opt.value === candidate);
+      presetEl.value = match ? candidate : "custom";
+    }
+
+    function updateActiveLocationLabel(loc) {
+      const label = document.getElementById("active-location-label");
+      label.textContent = `Active: ZIP ${loc.zipCode} · ${loc.monitoringLocationId}`;
+    }
+
+    function getSourceErrors(health, pollResult) {
+      const merged = {};
+      if (health && health.details) {
+        Object.entries(health.details).forEach(([key, val]) => {
+          if (val) merged[key] = val;
+        });
+      }
+      if (pollResult && pollResult.errors) {
+        Object.entries(pollResult.errors).forEach(([key, val]) => {
+          if (val) merged[key] = val;
+        });
+      }
+      return merged;
+    }
+
+    function updateSourceStatusBanner(health, readings, pollResult) {
+      const banner = document.getElementById("source-status-banner");
+      const errors = getSourceErrors(health, pollResult);
+      const airCount = readings.filter((r) => r.source === "airnow").length;
+      const usgsCount = readings.filter((r) => r.source === "usgs").length;
+
+      if (health && health.status === "error") {
+        const detailText = errors.database || Object.values(errors).join("; ") || "Unknown service error";
+        banner.className = "banner visible failed";
+        banner.textContent = `System Error: ${detailText}`;
+        return;
+      }
+
+      if (pollResult && pollResult.status === "failed") {
+        const detailParts = Object.entries(errors).map(([src, msg]) => `${src.toUpperCase()}: ${msg}`);
+        banner.className = "banner visible failed";
+        banner.textContent = `Data Refresh Failed — all upstream sources failed (${detailParts.join(" | ")}).`;
+        return;
+      }
+
+      if ((health && health.status === "degraded") || (pollResult && pollResult.status === "partial")) {
+        const failedParts = Object.entries(errors)
+          .filter(([src]) => src !== "database")
+          .map(([src, msg]) => `${src.toUpperCase()} (${msg})`);
+        const healthySources = ["airnow", "usgs"]
+          .filter((src) => !errors[src])
+          .map((src) => src.toUpperCase());
+        const healthyNote = healthySources.length
+          ? ` Displaying available data from ${healthySources.join(", ")}.`
+          : "";
+        banner.className = "banner visible partial";
+        banner.textContent = `Degraded / Partial Data: ${failedParts.join("; ")}.${healthyNote}`;
+        return;
+      }
+
+      const missingSources = [];
+      if (airCount === 0) missingSources.push(`AirNow (ZIP ${activeLocation.zipCode})`);
+      if (usgsCount === 0) missingSources.push(`USGS (${activeLocation.monitoringLocationId})`);
+
+      if (missingSources.length === 2) {
+        banner.className = "banner visible info";
+        banner.textContent =
+          `No readings stored in the last 24h for ZIP ${activeLocation.zipCode} or ` +
+          `${activeLocation.monitoringLocationId}. Click "Refresh Now" or "Apply & Refresh" to poll upstream sources.`;
+        return;
+      }
+
+      if (missingSources.length === 1) {
+        banner.className = "banner visible partial";
+        banner.textContent =
+          `Partial Coverage: ${missingSources[0]} returned 0 readings in the last 24h ` +
+          `(station may lack recent observations or needs a refresh).`;
+        return;
+      }
+
+      banner.className = "banner";
+      banner.textContent = "";
+    }
 
     function formatTimeLabel(ms) {
       return new Intl.DateTimeFormat(undefined, {
@@ -433,8 +675,29 @@
         .filter((pt) => Number.isFinite(pt.x));
     }
 
+    function setChartNotice(elementId, message, isWarning) {
+      const el = document.getElementById(elementId);
+      if (!message) {
+        el.className = "chart-notice";
+        el.textContent = "";
+        return;
+      }
+      el.className = isWarning ? "chart-notice visible warn" : "chart-notice visible";
+      el.textContent = message;
+    }
+
     function renderAirChart(readings, anomalies, readingsById) {
       const airReadings = readings.filter((r) => r.source === "airnow");
+      const errors = getSourceErrors(lastHealth, lastPollResult);
+      if (!airReadings.length) {
+        const msg = errors.airnow
+          ? `AirNow unavailable: ${errors.airnow}`
+          : `No AirNow readings for ZIP ${activeLocation.zipCode} in the last 24h.`;
+        setChartNotice("air-chart-notice", msg, Boolean(errors.airnow));
+      } else {
+        setChartNotice("air-chart-notice", "", false);
+      }
+
       const datasets = AIR_METRICS.map(({ key, color }) => {
         const points = airReadings
           .filter((r) => r.metric === key)
@@ -476,6 +739,21 @@
       const waterReadings = readings.filter(
         (r) => r.source === "usgs" && r.metric === selectedMetric
       );
+      const allUsgsCount = readings.filter((r) => r.source === "usgs").length;
+      const errors = getSourceErrors(lastHealth, lastPollResult);
+      if (!waterReadings.length) {
+        let msg;
+        if (errors.usgs) {
+          msg = `USGS unavailable: ${errors.usgs}`;
+        } else if (allUsgsCount === 0) {
+          msg = `No USGS readings for ${activeLocation.monitoringLocationId} in the last 24h.`;
+        } else {
+          msg = `No ${selectedMetric} readings reported for ${activeLocation.monitoringLocationId} (try another metric).`;
+        }
+        setChartNotice("water-chart-notice", msg, Boolean(errors.usgs));
+      } else {
+        setChartNotice("water-chart-notice", "", false);
+      }
       const unit = waterReadings.length ? waterReadings[waterReadings.length - 1].unit : selectedMetric;
 
       const datasets = [
@@ -509,6 +787,7 @@
     }
 
     function updateCards(health, readings, anomalies) {
+      const errors = getSourceErrors(health, lastPollResult);
       const airReadings = readings.filter((r) => r.source === "airnow");
       const aqiValEl = document.getElementById("card-aqi-value");
       const aqiMetaEl = document.getElementById("card-aqi-meta");
@@ -518,7 +797,9 @@
         aqiMetaEl.textContent = `${latestAir.metric} · ZIP ${latestAir.station_id} · ${formatShortTime(latestAir.recorded_at)}`;
       } else {
         aqiValEl.textContent = "--";
-        aqiMetaEl.textContent = "No AirNow readings in last 24h";
+        aqiMetaEl.textContent = errors.airnow
+          ? `AirNow error: ${errors.airnow}`
+          : `No AirNow readings for ZIP ${activeLocation.zipCode} in last 24h`;
       }
 
       const usgsReadings = readings.filter((r) => r.source === "usgs");
@@ -530,10 +811,12 @@
         const primary = latestFlow || latestTemp || usgsReadings[usgsReadings.length - 1];
         waterValEl.textContent = `${primary.value} ${primary.unit}`;
         const tempSummary = latestTemp ? ` · Temp ${latestTemp.value} ${latestTemp.unit}` : "";
-        waterMetaEl.textContent = `${primary.metric}${tempSummary} · ${formatShortTime(primary.recorded_at)}`;
+        waterMetaEl.textContent = `${primary.metric} · ${primary.station_id}${tempSummary} · ${formatShortTime(primary.recorded_at)}`;
       } else {
         waterValEl.textContent = "--";
-        waterMetaEl.textContent = "No USGS readings in last 24h";
+        waterMetaEl.textContent = errors.usgs
+          ? `USGS error: ${errors.usgs}`
+          : `No USGS readings for ${activeLocation.monitoringLocationId} in last 24h`;
       }
 
       const alertsValEl = document.getElementById("card-alerts-value");
@@ -610,10 +893,21 @@
     }
 
     async function loadDashboard() {
+      const readingsParams = new URLSearchParams({ hours: "24" });
+      const anomaliesParams = new URLSearchParams({ limit: "50" });
+      if (activeLocation.zipCode) {
+        readingsParams.set("zip_code", activeLocation.zipCode);
+        anomaliesParams.set("zip_code", activeLocation.zipCode);
+      }
+      if (activeLocation.monitoringLocationId) {
+        readingsParams.set("monitoring_location_id", activeLocation.monitoringLocationId);
+        anomaliesParams.set("monitoring_location_id", activeLocation.monitoringLocationId);
+      }
+
       const [healthRes, readingsRes, anomaliesRes] = await Promise.all([
         fetch("/health"),
-        fetch("/readings?hours=24"),
-        fetch("/anomalies?limit=50"),
+        fetch(`/readings?${readingsParams.toString()}`),
+        fetch(`/anomalies?${anomaliesParams.toString()}`),
       ]);
 
       if (!healthRes.ok || !readingsRes.ok || !anomaliesRes.ok) {
@@ -626,45 +920,103 @@
         anomaliesRes.json(),
       ]);
 
+      lastHealth = health;
       cachedReadings = readings;
       cachedAnomalies = anomalies;
 
       const readingsById = new Map(readings.map((r) => [r.id, r]));
+      updateActiveLocationLabel(activeLocation);
+      updateSourceStatusBanner(health, readings, lastPollResult);
       updateCards(health, readings, anomalies);
       renderAirChart(readings, anomalies, readingsById);
       renderWaterChart(readings, anomalies, readingsById);
       renderAnomaliesTable(anomalies);
     }
 
-    async function handleRefreshClick() {
-      const btn = document.getElementById("refresh-btn");
+    async function refreshLocation(loc) {
+      const refreshBtn = document.getElementById("refresh-btn");
+      const applyBtn = document.getElementById("apply-location-btn");
       const banner = document.getElementById("poll-banner");
-      btn.disabled = true;
-      btn.textContent = "Polling...";
+
+      if (!loc.zipCode || !loc.monitoringLocationId) {
+        banner.className = "banner visible failed";
+        banner.textContent = "Please enter both an AirNow ZIP code and a USGS monitoring location ID.";
+        return;
+      }
+
+      activeLocation = { ...loc };
+      updateActiveLocationLabel(activeLocation);
+      refreshBtn.disabled = true;
+      applyBtn.disabled = true;
+      refreshBtn.textContent = "Polling...";
 
       try {
-        const res = await fetch("/poll", { method: "POST" });
+        const pollParams = new URLSearchParams({
+          zip_code: activeLocation.zipCode,
+          monitoring_location_id: activeLocation.monitoringLocationId,
+        });
+        const res = await fetch(`/poll?${pollParams.toString()}`, { method: "POST" });
         if (!res.ok) {
           throw new Error(`Poll failed with HTTP ${res.status}`);
         }
         const result = await res.json();
+        lastPollResult = result;
         banner.className = `banner visible ${result.status}`;
-        const errKeys = Object.keys(result.errors || {});
-        const errText = errKeys.length ? ` | Errors: ${errKeys.join(", ")}` : "";
+        const errEntries = Object.entries(result.errors || {}).map(([src, msg]) => `${src}: ${msg}`);
+        const errText = errEntries.length ? ` | Errors: ${errEntries.join("; ")}` : "";
         banner.textContent =
-          `Poll ${result.status.toUpperCase()}: fetched ${result.readings_fetched}, ` +
-          `inserted ${result.readings_inserted}, anomalies ${result.anomalies_detected}${errText}`;
+          `Poll ${result.status.toUpperCase()} (${activeLocation.zipCode} / ${activeLocation.monitoringLocationId}): ` +
+          `fetched ${result.readings_fetched}, inserted ${result.readings_inserted}, ` +
+          `anomalies ${result.anomalies_detected}${errText}`;
         await loadDashboard();
       } catch (err) {
         banner.className = "banner visible failed";
         banner.textContent = err instanceof Error ? err.message : "Poll request failed.";
       } finally {
-        btn.disabled = false;
-        btn.textContent = "Refresh Now";
+        refreshBtn.disabled = false;
+        applyBtn.disabled = false;
+        refreshBtn.textContent = "Refresh Now";
       }
     }
 
-    document.getElementById("refresh-btn").addEventListener("click", handleRefreshClick);
+    document.getElementById("refresh-btn").addEventListener("click", () => {
+      refreshLocation(getSelectedLocation());
+    });
+
+    document.getElementById("apply-location-btn").addEventListener("click", () => {
+      const loc = getSelectedLocation();
+      syncPresetDropdown(loc.zipCode, loc.monitoringLocationId);
+      refreshLocation(loc);
+    });
+
+    document.getElementById("location-preset").addEventListener("change", (event) => {
+      const value = event.target.value;
+      if (value === "custom") {
+        document.getElementById("zip-code-input").focus();
+        return;
+      }
+      const [zipCode, monitoringLocationId] = value.split("|");
+      document.getElementById("zip-code-input").value = zipCode;
+      document.getElementById("usgs-location-input").value = monitoringLocationId;
+      refreshLocation({ zipCode, monitoringLocationId });
+    });
+
+    ["zip-code-input", "usgs-location-input"].forEach((id) => {
+      const input = document.getElementById(id);
+      input.addEventListener("input", () => {
+        const loc = getSelectedLocation();
+        syncPresetDropdown(loc.zipCode, loc.monitoringLocationId);
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          const loc = getSelectedLocation();
+          syncPresetDropdown(loc.zipCode, loc.monitoringLocationId);
+          refreshLocation(loc);
+        }
+      });
+    });
+
     document.getElementById("water-metric-select").addEventListener("change", () => {
       const readingsById = new Map(cachedReadings.map((r) => [r.id, r]));
       renderWaterChart(cachedReadings, cachedAnomalies, readingsById);

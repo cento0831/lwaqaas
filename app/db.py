@@ -160,6 +160,9 @@ class Database:
         source: SourceType | None = None,
         metric: str | None = None,
         since: datetime | None = None,
+        station_id: str | None = None,
+        zip_code: str | None = None,
+        monitoring_location_id: str | None = None,
     ) -> list[SensorReading]:
         """Fetch chronological sensor readings matching optional filters."""
         clauses: list[str] = []
@@ -174,6 +177,13 @@ class Database:
         if since is not None:
             clauses.append("recorded_at >= ?")
             params.append(ensure_utc(since).isoformat())
+        _append_location_filters(
+            clauses,
+            params,
+            station_id=station_id,
+            zip_code=zip_code,
+            monitoring_location_id=monitoring_location_id,
+        )
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         query = (
@@ -343,6 +353,9 @@ class Database:
         source: SourceType | None = None,
         severity: SeverityType | None = None,
         limit: int = 50,
+        station_id: str | None = None,
+        zip_code: str | None = None,
+        monitoring_location_id: str | None = None,
     ) -> list[Anomaly]:
         """Fetch recorded anomalies ordered newest-first with optional filters."""
         clauses: list[str] = []
@@ -354,6 +367,13 @@ class Database:
         if severity is not None:
             clauses.append("severity = ?")
             params.append(severity)
+        _append_location_filters(
+            clauses,
+            params,
+            station_id=station_id,
+            zip_code=zip_code,
+            monitoring_location_id=monitoring_location_id,
+        )
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
@@ -366,6 +386,30 @@ class Database:
         rows = await cursor.fetchall()
         await cursor.close()
         return [_row_to_anomaly(row) for row in rows]
+
+
+def _append_location_filters(
+    clauses: list[str],
+    params: list[Any],
+    *,
+    station_id: str | None,
+    zip_code: str | None,
+    monitoring_location_id: str | None,
+) -> None:
+    """Append parameterized SQL clauses for station and per-source location filters."""
+    if station_id is not None:
+        clauses.append("station_id = ?")
+        params.append(station_id)
+
+    loc_branches: list[str] = []
+    if zip_code is not None:
+        loc_branches.append("(source = 'airnow' AND station_id = ?)")
+        params.append(zip_code)
+    if monitoring_location_id is not None:
+        loc_branches.append("(source = 'usgs' AND station_id = ?)")
+        params.append(monitoring_location_id)
+    if loc_branches:
+        clauses.append(f"({' OR '.join(loc_branches)})")
 
 
 def _row_to_anomaly(row: aiosqlite.Row) -> Anomaly:

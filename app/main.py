@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
 from app.config import Settings, get_settings
@@ -82,6 +82,24 @@ def _get_poller(request: Request) -> PollerService:
 def _get_settings_from_state(request: Request) -> Settings:
     """Retrieve the active `Settings` instance from FastAPI application state."""
     return request.app.state.settings
+
+
+def _clean_optional_filter(value: str | None) -> str | None:
+    """Normalize an optional filter string, treating blank input as omitted."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _clean_required_override(value: str | None, *, field_name: str) -> str | None:
+    """Normalize an optional override parameter, rejecting whitespace-only values."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail=f"{field_name} must not be blank.")
+    return cleaned
 
 
 def create_app(
@@ -189,32 +207,63 @@ def create_app(
         request: Request,
         source: Annotated[SourceType | None, Query()] = None,
         metric: Annotated[str | None, Query()] = None,
+        station_id: Annotated[str | None, Query()] = None,
+        zip_code: Annotated[str | None, Query()] = None,
+        monitoring_location_id: Annotated[str | None, Query()] = None,
         hours: Annotated[int, Query(ge=1, le=168)] = 24,
     ) -> list[SensorReading]:
         """Return chronological sensor readings within the requested lookback window."""
         active_db = _get_db(request)
         since = datetime.now(UTC) - timedelta(hours=hours)
-        return await active_db.get_readings(source=source, metric=metric, since=since)
+        return await active_db.get_readings(
+            source=source,
+            metric=_clean_optional_filter(metric),
+            since=since,
+            station_id=_clean_optional_filter(station_id),
+            zip_code=_clean_optional_filter(zip_code),
+            monitoring_location_id=_clean_optional_filter(monitoring_location_id),
+        )
 
     @fastapi_app.get("/anomalies", response_model=list[Anomaly])
     async def list_anomalies(
         request: Request,
         source: Annotated[SourceType | None, Query()] = None,
         severity: Annotated[SeverityType | None, Query()] = None,
+        station_id: Annotated[str | None, Query()] = None,
+        zip_code: Annotated[str | None, Query()] = None,
+        monitoring_location_id: Annotated[str | None, Query()] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
     ) -> list[Anomaly]:
         """Return detected anomalies ordered newest-first with optional filters."""
         active_db = _get_db(request)
-        return await active_db.get_anomalies(source=source, severity=severity, limit=limit)
+        return await active_db.get_anomalies(
+            source=source,
+            severity=severity,
+            limit=limit,
+            station_id=_clean_optional_filter(station_id),
+            zip_code=_clean_optional_filter(zip_code),
+            monitoring_location_id=_clean_optional_filter(monitoring_location_id),
+        )
 
     @fastapi_app.post("/poll", response_model=PollResult)
     async def trigger_poll(
         request: Request,
         force: Annotated[bool, Query()] = False,
+        zip_code: Annotated[str | None, Query(min_length=1, max_length=10)] = None,
+        monitoring_location_id: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     ) -> PollResult:
         """Trigger an immediate on-demand poll (respecting TTL cache unless force=true)."""
         active_poller = _get_poller(request)
-        return await active_poller.poll_once(force=force)
+        clean_zip = _clean_required_override(zip_code, field_name="zip_code")
+        clean_location_id = _clean_required_override(
+            monitoring_location_id,
+            field_name="monitoring_location_id",
+        )
+        return await active_poller.poll_once(
+            force=force,
+            zip_code=clean_zip,
+            monitoring_location_id=clean_location_id,
+        )
 
     @fastapi_app.get("/rss")
     async def anomalies_rss_feed(request: Request) -> Response:

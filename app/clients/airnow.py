@@ -125,8 +125,12 @@ class AirNowClient:
         self._settings = settings
         self._http_client = http_client
 
-    async def fetch_current_observations(self) -> list[SensorReading]:
-        """Fetch and normalize current AirNow AQI readings for the configured ZIP code."""
+    async def fetch_current_observations(
+        self,
+        *,
+        zip_code: str | None = None,
+    ) -> list[SensorReading]:
+        """Fetch and normalize current AirNow AQI readings for the target ZIP code."""
         api_key = self._settings.airnow_api_key.get_secret_value().strip()
         if not api_key:
             raise UpstreamAPIError(
@@ -134,9 +138,15 @@ class AirNowClient:
                 message="airnow API key is not configured",
             )
 
+        resolved_zip = (
+            zip_code if zip_code is not None else self._settings.target_zip_code
+        ).strip()
+        if not resolved_zip:
+            raise ValueError("AirNow zip_code must not be blank.")
+
         params = {
             "format": "application/json",
-            "zipCode": self._settings.target_zip_code,
+            "zipCode": resolved_zip,
             "distance": self._settings.airnow_distance_miles,
             "API_KEY": api_key,
         }
@@ -155,7 +165,7 @@ class AirNowClient:
 
         readings: list[SensorReading] = []
         for item in payload:
-            reading = _parse_observation(item, station_id=self._settings.target_zip_code)
+            reading = _parse_observation(item, station_id=resolved_zip)
             if reading is not None:
                 readings.append(reading)
 
