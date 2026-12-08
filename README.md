@@ -4,6 +4,14 @@ A lightweight, async environmental monitoring service built with **FastAPI**, **
 
 ---
 
+## Live Deployment
+
+- **Live Web App URL:** `https://<your-deployed-app-url>` *(placeholder — replace with your live Render or Fly.io URL once deployed)*
+- **Health Check:** `https://<your-deployed-app-url>/health`
+- **RSS Alert Feed:** `https://<your-deployed-app-url>/rss`
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -115,6 +123,48 @@ pytest
 ruff check .
 ruff format --check .
 ```
+
+---
+
+## Hosting & Deployment (Render / Fly.io)
+
+LWAQAAS can be deployed as a single-instance Python web service on platforms like **Render** or **Fly.io**. Because `pydantic-settings` reads directly from process environment variables, no `.env` file is needed in production.
+
+> **Security Reminder:** Never commit `.env`, `*.db`, or API keys to Git. Always configure secrets in your hosting provider's dashboard or secrets manager.
+
+### 1. Required Environment Variables (Host Dashboard)
+
+Configure these environment variables in your Render **Environment** tab or via `fly secrets set` / `fly.toml`:
+
+| Variable | Required | Example / Recommended Value | Notes |
+| --- | --- | --- | --- |
+| `AIRNOW_API_KEY` | Yes | *(secret)* | AirNow API key for ZIP-code air quality polling |
+| `USGS_API_KEY` | Recommended | *(secret)* | Sent as `X-Api-Key` for higher USGS OGC API v1 rate limits |
+| `TARGET_ZIP_CODE` | Yes | `19104` | US ZIP code for AirNow observations |
+| `USGS_MONITORING_LOCATION_ID` | Yes | `USGS-01474500` | USGS station ID for water quality polling |
+| `DATABASE_PATH` | Yes | `/data/lwaqaas.db` | Path inside the mounted persistent disk/volume |
+
+Optional tuning variables (`POLL_INTERVAL_MINUTES`, `CACHE_TTL_SECONDS`, `ANOMALY_Z_THRESHOLD`, `ANOMALY_AQI_THRESHOLD`, `ANOMALY_DEDUP_MINUTES`) can also be set in the dashboard or left at their defaults.
+
+### 2. Persistent Storage for SQLite (`DATABASE_PATH`)
+
+Container filesystems on Render and Fly.io are **ephemeral**—any local SQLite file written outside a mounted volume is wiped on every restart or deploy. Attach a persistent disk/volume and point `DATABASE_PATH` to it:
+
+- **Render:** Add a **Persistent Disk** to your Web Service with mount path `/data` and set `DATABASE_PATH=/data/lwaqaas.db`.
+- **Fly.io:** Create a volume (`fly volumes create lwaqaas_data --size 1 --region <region>`), mount it at `/data` in `fly.toml` (`[mounts]` `source = "lwaqaas_data"`, `destination = "/data"`), and set `DATABASE_PATH=/data/lwaqaas.db`.
+
+> **Note:** Run a single Uvicorn worker (`--workers 1`, the default) when using SQLite so the in-process lifespan scheduler and SQLite WAL writes do not contend across multiple processes.
+
+### 3. Build & Start Commands
+
+- **Build Command:** `pip install .`
+- **Start Command:**
+
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
+```
+
+Once deployed, verify `GET /health` returns `status: "ok"` (or `"degraded"` if one upstream is temporarily unreachable) and update the **Live Web App URL** placeholder at the top of this README.
 
 ---
 
