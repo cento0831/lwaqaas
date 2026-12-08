@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import statistics
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,10 +19,12 @@ from app.db import Database
 from app.models import (
     Anomaly,
     HealthResponse,
+    MetricSummary,
     PollResult,
     SensorReading,
     SeverityType,
     SourceType,
+    StationsResponse,
 )
 from app.services.poller import PollerService
 from app.services.rss import build_anomalies_rss
@@ -100,6 +103,41 @@ def _clean_required_override(value: str | None, *, field_name: str) -> str | Non
     if not cleaned:
         raise HTTPException(status_code=422, detail=f"{field_name} must not be blank.")
     return cleaned
+
+
+def _summarize_readings(readings: list[SensorReading]) -> list[MetricSummary]:
+    """Aggregate chronological readings into per-stream baseline and latest summaries."""
+    grouped: dict[tuple[SourceType, str, str], list[SensorReading]] = {}
+    for reading in readings:
+        key = (reading.source, reading.station_id, reading.metric)
+        grouped.setdefault(key, []).append(reading)
+
+    summaries: list[MetricSummary] = []
+    for (source, station_id, metric), series in sorted(grouped.items()):
+        values = [item.value for item in series]
+        latest = series[-1]
+        mean = statistics.mean(values)
+        std_dev = statistics.stdev(values) if len(values) >= 2 else 0.0
+        delta = latest.value - mean
+        pct = (delta / mean) * 100.0 if mean != 0.0 else None
+        summaries.append(
+            MetricSummary(
+                source=source,
+                station_id=station_id,
+                metric=metric,
+                unit=latest.unit,
+                sample_count=len(values),
+                latest_value=latest.value,
+                latest_recorded_at=latest.recorded_at,
+                mean=mean,
+                std_dev=std_dev,
+                min_value=min(values),
+                max_value=max(values),
+                delta_from_mean=delta,
+                pct_from_mean=pct,
+            )
+        )
+    return summaries
 
 
 def create_app(
@@ -208,6 +246,24 @@ def create_app(
             details=details,
         )
 
+    @fastapi_app.get("/stations", response_model=StationsResponse)
+    async def list_stations(request: Request) -> StationsResponse:
+        """Return configured default locations and all stations with stored readings."""
+        active_db = _get_db(request)
+        active_settings = _get_settings_from_state(request)
+        observed = await active_db.get_distinct_stations()
+        stations = await active_db.get_known_stations(
+            default_zip_code=active_settings.target_zip_code,
+            default_monitoring_location_id=active_settings.usgs_monitoring_location_id,
+        )
+        return StationsResponse(
+            default_zip_code=active_settings.target_zip_code,
+            default_monitoring_location_id=active_settings.usgs_monitoring_location_id,
+            zip_codes=observed["airnow"],
+            monitoring_location_ids=observed["usgs"],
+            stations=stations,
+        )
+
     @fastapi_app.get("/readings", response_model=list[SensorReading])
     async def list_readings(
         request: Request,
@@ -230,6 +286,29 @@ def create_app(
             monitoring_location_id=_clean_optional_filter(monitoring_location_id),
         )
 
+    @fastapi_app.get("/readings/summary", response_model=list[MetricSummary])
+    async def summarize_readings(
+        request: Request,
+        source: Annotated[SourceType | None, Query()] = None,
+        metric: Annotated[str | None, Query()] = None,
+        station_id: Annotated[str | None, Query()] = None,
+        zip_code: Annotated[str | None, Query()] = None,
+        monitoring_location_id: Annotated[str | None, Query()] = None,
+        hours: Annotated[int, Query(ge=1, le=168)] = 24,
+    ) -> list[MetricSummary]:
+        """Return baseline statistics and latest values per sensor metric stream."""
+        active_db = _get_db(request)
+        since = datetime.now(UTC) - timedelta(hours=hours)
+        readings = await active_db.get_readings(
+            source=source,
+            metric=_clean_optional_filter(metric),
+            since=since,
+            station_id=_clean_optional_filter(station_id),
+            zip_code=_clean_optional_filter(zip_code),
+            monitoring_location_id=_clean_optional_filter(monitoring_location_id),
+        )
+        return _summarize_readings(readings)
+
     @fastapi_app.get("/anomalies", response_model=list[Anomaly])
     async def list_anomalies(
         request: Request,
@@ -238,10 +317,12 @@ def create_app(
         station_id: Annotated[str | None, Query()] = None,
         zip_code: Annotated[str | None, Query()] = None,
         monitoring_location_id: Annotated[str | None, Query()] = None,
+        hours: Annotated[int | None, Query(ge=1, le=168)] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 50,
     ) -> list[Anomaly]:
         """Return detected anomalies ordered newest-first with optional filters."""
         active_db = _get_db(request)
+        since = datetime.now(UTC) - timedelta(hours=hours) if hours is not None else None
         return await active_db.get_anomalies(
             source=source,
             severity=severity,
@@ -249,6 +330,7 @@ def create_app(
             station_id=_clean_optional_filter(station_id),
             zip_code=_clean_optional_filter(zip_code),
             monitoring_location_id=_clean_optional_filter(monitoring_location_id),
+            since=since,
         )
 
     @fastapi_app.post("/poll", response_model=PollResult)

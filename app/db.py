@@ -9,7 +9,14 @@ from typing import Any
 
 import aiosqlite
 
-from app.models import Anomaly, SensorReading, SeverityType, SourceType, ensure_utc
+from app.models import (
+    Anomaly,
+    SensorReading,
+    SeverityType,
+    SourceType,
+    StationSummary,
+    ensure_utc,
+)
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS sensor_readings (
@@ -257,6 +264,21 @@ class Database:
                 result[src] = ensure_utc(datetime.fromisoformat(ts))
         return result
 
+    async def get_distinct_stations(self) -> dict[str, list[str]]:
+        """Return sorted distinct station IDs observed per upstream source."""
+        stations: dict[str, list[str]] = {"airnow": [], "usgs": []}
+        cursor = await self.conn.execute(
+            "SELECT DISTINCT source, station_id FROM sensor_readings ORDER BY station_id ASC;"
+        )
+        rows = await cursor.fetchall()
+        await cursor.close()
+
+        for row in rows:
+            src = row["source"]
+            if src in stations:
+                stations[src].append(str(row["station_id"]))
+        return stations
+
     async def check_connectivity(self) -> bool:
         """Verify SQLite connection health with a lightweight query."""
         try:
@@ -377,6 +399,59 @@ class Database:
             }
         )
 
+    async def get_known_stations(
+        self,
+        *,
+        default_zip_code: str,
+        default_monitoring_location_id: str,
+    ) -> list[StationSummary]:
+        """Return distinct stations present in `sensor_readings` with metric summaries."""
+        query = """
+            SELECT source, station_id, metric,
+                   COUNT(*) AS cnt,
+                   MAX(recorded_at) AS latest_recorded_at
+            FROM sensor_readings
+            GROUP BY source, station_id, metric
+            ORDER BY source ASC, station_id ASC, metric ASC;
+        """
+        cursor = await self.conn.execute(query)
+        rows = await cursor.fetchall()
+        await cursor.close()
+
+        grouped: dict[tuple[SourceType, str], dict[str, Any]] = {}
+        for row in rows:
+            src: SourceType = row["source"]
+            station_id = str(row["station_id"])
+            key = (src, station_id)
+            latest_ts = (
+                ensure_utc(datetime.fromisoformat(row["latest_recorded_at"]))
+                if row["latest_recorded_at"] is not None
+                else None
+            )
+            entry = grouped.get(key)
+            if entry is None:
+                is_default = (src == "airnow" and station_id == default_zip_code) or (
+                    src == "usgs" and station_id == default_monitoring_location_id
+                )
+                entry = {
+                    "source": src,
+                    "station_id": station_id,
+                    "metrics": [],
+                    "reading_count": 0,
+                    "latest_recorded_at": latest_ts,
+                    "is_default": is_default,
+                }
+                grouped[key] = entry
+
+            entry["metrics"].append(str(row["metric"]))
+            entry["reading_count"] += int(row["cnt"])
+            if latest_ts is not None and (
+                entry["latest_recorded_at"] is None or latest_ts > entry["latest_recorded_at"]
+            ):
+                entry["latest_recorded_at"] = latest_ts
+
+        return [StationSummary(**data) for data in grouped.values()]
+
     async def get_anomalies(
         self,
         source: SourceType | None = None,
@@ -385,6 +460,7 @@ class Database:
         station_id: str | None = None,
         zip_code: str | None = None,
         monitoring_location_id: str | None = None,
+        since: datetime | None = None,
     ) -> list[Anomaly]:
         """Fetch recorded anomalies ordered newest-first with optional filters."""
         if limit < 1:
@@ -398,6 +474,9 @@ class Database:
         if severity is not None:
             clauses.append("severity = ?")
             params.append(severity)
+        if since is not None:
+            clauses.append("detected_at >= ?")
+            params.append(ensure_utc(since).isoformat())
         _append_location_filters(
             clauses,
             params,
