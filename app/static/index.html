@@ -8,16 +8,23 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <style>
     :root {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --surface-alt: #273549;
-      --border: #334155;
+      --bg: #0b1120;
+      --surface: #131c31;
+      --surface-alt: #1b2742;
+      --surface-hover: #223152;
+      --border: #293856;
       --text: #f1f5f9;
+      --text-soft: #cbd5e1;
       --muted: #94a3b8;
       --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
       --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.15);
       --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
       --crit: #ef4444;
+      --crit-soft: rgba(239, 68, 68, 0.16);
+      --radius: 0.75rem;
     }
 
     * {
@@ -27,62 +34,114 @@
     }
 
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #16223d 0%, var(--bg) 55%);
       color: var(--text);
       line-height: 1.5;
-      padding: 1.5rem;
+      min-height: 100vh;
+      padding: 1.25rem;
     }
 
     .container {
-      max-width: 1200px;
+      max-width: 1240px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 1.25rem;
+      gap: 1.1rem;
     }
 
+    /* Header */
     header {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 1rem;
-      border-bottom: 1px solid var(--border);
       padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border);
     }
 
-    h1 {
-      font-size: 1.4rem;
+    .brand h1 {
+      font-size: 1.35rem;
       font-weight: 700;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+      display: inline-block;
     }
 
     .subtitle {
-      font-size: 0.875rem;
+      font-size: 0.84rem;
       color: var(--muted);
+      margin-top: 0.15rem;
     }
 
-    .actions {
+    .header-controls {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 0.75rem;
+      gap: 0.65rem;
     }
 
+    /* Segmented time-range toggle */
+    .segmented {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 0.2rem;
+      gap: 0.2rem;
+    }
+
+    .segmented button {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-radius: 0.35rem;
+      padding: 0.35rem 0.75rem;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .segmented button.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .segmented button:hover:not(.active) {
+      color: var(--text);
+    }
+
+    /* Buttons & RSS Group */
     button.primary {
       background: var(--accent);
       color: #082f49;
       border: none;
       border-radius: 0.5rem;
-      padding: 0.55rem 1rem;
-      font-weight: 600;
-      font-size: 0.9rem;
+      padding: 0.52rem 1rem;
+      font-weight: 700;
+      font-size: 0.86rem;
       cursor: pointer;
-      transition: opacity 0.15s ease;
+      transition: opacity 0.15s ease, transform 0.1s ease;
     }
 
     button.primary:hover:not(:disabled) {
-      opacity: 0.9;
+      opacity: 0.92;
+    }
+
+    button.primary:active:not(:disabled) {
+      transform: translateY(1px);
     }
 
     button.primary:disabled {
@@ -94,17 +153,18 @@
       background: var(--surface-alt);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 0.45rem;
-      padding: 0.42rem 0.85rem;
+      border-radius: 0.5rem;
+      padding: 0.48rem 0.85rem;
       font-weight: 600;
-      font-size: 0.85rem;
+      font-size: 0.84rem;
       cursor: pointer;
-      transition: border-color 0.15s ease, color 0.15s ease;
+      transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
     }
 
     button.secondary:hover:not(:disabled) {
       border-color: var(--accent);
       color: var(--accent);
+      background: var(--surface-hover);
     }
 
     button.secondary:disabled {
@@ -112,10 +172,58 @@
       cursor: not-allowed;
     }
 
+    .rss-group {
+      display: inline-flex;
+      align-items: stretch;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    a.rss-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      color: var(--text-soft);
+      padding: 0.45rem 0.75rem;
+      font-size: 0.84rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+
+    a.rss-link:hover {
+      color: var(--accent);
+      background: var(--surface-hover);
+    }
+
+    .rss-copy-btn {
+      background: var(--surface-alt);
+      color: var(--muted);
+      border: none;
+      border-left: 1px solid var(--border);
+      padding: 0.45rem 0.65rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+
+    .rss-copy-btn:hover {
+      color: var(--accent);
+      background: var(--surface-hover);
+    }
+
+    .rss-copy-btn.copied {
+      color: var(--ok);
+    }
+
+    /* Location Selector Bar */
     .location-bar {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 0.75rem;
+      border-radius: var(--radius);
       padding: 0.85rem 1rem;
       display: flex;
       flex-wrap: wrap;
@@ -127,24 +235,31 @@
       display: flex;
       flex-direction: column;
       gap: 0.25rem;
+      min-width: 150px;
+    }
+
+    .field-group.preset-group {
+      min-width: 240px;
+      flex: 1 1 240px;
     }
 
     .field-group label {
-      font-size: 0.75rem;
+      font-size: 0.72rem;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
       color: var(--muted);
-      font-weight: 600;
+      font-weight: 700;
     }
 
-    input[type="text"] {
+    input[type="text"],
+    select {
       background: var(--surface-alt);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 0.4rem;
-      padding: 0.38rem 0.6rem;
+      border-radius: 0.45rem;
+      padding: 0.45rem 0.65rem;
       font-size: 0.85rem;
-      min-width: 150px;
+      transition: border-color 0.15s ease;
     }
 
     input[type="text"]:focus,
@@ -155,49 +270,41 @@
 
     .active-location-tag {
       margin-left: auto;
-      font-size: 0.8rem;
-      color: var(--muted);
-      align-self: center;
-    }
-
-    a.rss-link {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      color: var(--text);
-      background: var(--surface);
+      font-size: 0.78rem;
+      color: var(--text-soft);
+      background: var(--surface-alt);
       border: 1px solid var(--border);
-      border-radius: 0.5rem;
-      padding: 0.5rem 0.9rem;
-      font-size: 0.875rem;
-      font-weight: 500;
-      text-decoration: none;
+      border-radius: 999px;
+      padding: 0.3rem 0.75rem;
+      align-self: center;
+      white-space: nowrap;
     }
 
-    a.rss-link:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
+    /* Banners */
     .banner {
       display: none;
       padding: 0.7rem 1rem;
-      border-radius: 0.5rem;
-      font-size: 0.875rem;
+      border-radius: 0.55rem;
+      font-size: 0.86rem;
       border: 1px solid var(--border);
       background: var(--surface);
     }
 
     .banner.visible {
-      display: block;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
     }
 
     .banner.ok {
-      border-color: rgba(34, 197, 94, 0.5);
+      border-color: rgba(34, 197, 94, 0.45);
+      background: rgba(34, 197, 94, 0.08);
+      color: #bbf7d0;
     }
 
     .banner.partial {
-      border-color: rgba(245, 158, 11, 0.6);
+      border-color: rgba(245, 158, 11, 0.55);
       background: rgba(245, 158, 11, 0.1);
       color: #fde68a;
     }
@@ -209,9 +316,165 @@
     }
 
     .banner.info {
-      border-color: rgba(56, 189, 248, 0.5);
-      background: rgba(56, 189, 248, 0.09);
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.08);
       color: #bae6fd;
+    }
+
+    /* Status Cards */
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    @media (max-width: 1024px) {
+      .cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 560px) {
+      .cards {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .card-label {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    .card-value-row {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .card-value {
+      font-size: 1.65rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .baseline-pill {
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 0.12rem 0.48rem;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      color: var(--text-soft);
+      border: 1px solid var(--border);
+    }
+
+    .baseline-pill.elevated {
+      background: var(--warn-soft);
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
+    .baseline-pill.normal {
+      background: var(--ok-soft);
+      color: #86efac;
+      border-color: rgba(34, 197, 94, 0.3);
+    }
+
+    .card-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.16rem 0.52rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .badge.ok {
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .badge.degraded,
+    .badge.warning {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+
+    .badge.error,
+    .badge.critical {
+      background: var(--crit-soft);
+      color: var(--crit);
+    }
+
+    /* Charts */
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    @media (max-width: 900px) {
+      .charts {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.15rem;
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.65rem;
+      margin-bottom: 0.85rem;
+    }
+
+    .panel-title {
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    .panel-subtitle {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .chart-wrap {
+      position: relative;
+      height: 290px;
     }
 
     .chart-notice {
@@ -223,7 +486,7 @@
       text-align: center;
       padding: 1.25rem;
       color: var(--muted);
-      font-size: 0.875rem;
+      font-size: 0.86rem;
       pointer-events: none;
     }
 
@@ -235,148 +498,98 @@
       color: #fde68a;
     }
 
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 1rem;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 0.75rem;
-      padding: 1rem 1.1rem;
-      display: flex;
-      flex-direction: column;
-      gap: 0.35rem;
-    }
-
-    .card-label {
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--muted);
-    }
-
-    .card-value {
-      font-size: 1.65rem;
-      font-weight: 700;
-    }
-
-    .card-meta {
-      font-size: 0.8rem;
-      color: var(--muted);
-    }
-
-    .badge {
-      display: inline-block;
-      padding: 0.15rem 0.5rem;
-      border-radius: 999px;
-      font-size: 0.75rem;
-      font-weight: 600;
-      text-transform: uppercase;
-    }
-
-    .badge.ok {
-      background: rgba(34, 197, 94, 0.18);
-      color: var(--ok);
-    }
-
-    .badge.degraded,
-    .badge.warning {
-      background: rgba(245, 158, 11, 0.18);
-      color: var(--warn);
-    }
-
-    .badge.error,
-    .badge.critical {
-      background: rgba(239, 68, 68, 0.2);
-      color: var(--crit);
-    }
-
-    .charts {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-      gap: 1rem;
-    }
-
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 0.75rem;
-      padding: 1rem 1.15rem;
-    }
-
-    .panel-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 0.75rem;
-      margin-bottom: 0.85rem;
-    }
-
-    .panel-title {
-      font-size: 1rem;
-      font-weight: 600;
-    }
-
-    select {
-      background: var(--surface-alt);
-      color: var(--text);
-      border: 1px solid var(--border);
+    /* Inline degraded tag inside chart panel when historical data is still shown */
+    .chart-stale-note {
+      display: none;
+      font-size: 0.76rem;
+      color: #fde68a;
+      background: var(--warn-soft);
+      border: 1px solid rgba(245, 158, 11, 0.35);
       border-radius: 0.4rem;
-      padding: 0.3rem 0.55rem;
-      font-size: 0.85rem;
+      padding: 0.25rem 0.55rem;
+      margin-bottom: 0.5rem;
     }
 
-    .chart-wrap {
-      position: relative;
-      height: 280px;
+    .chart-stale-note.visible {
+      display: block;
+    }
+
+    /* Alerts Table / Cards */
+    .table-wrap {
+      overflow-x: auto;
     }
 
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.875rem;
+      font-size: 0.85rem;
     }
 
     th,
     td {
       text-align: left;
-      padding: 0.6rem 0.5rem;
+      padding: 0.65rem 0.55rem;
       border-bottom: 1px solid var(--border);
+      vertical-align: top;
     }
 
     th {
       color: var(--muted);
-      font-weight: 600;
-      font-size: 0.78rem;
+      font-weight: 700;
+      font-size: 0.74rem;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .reason-cell {
+      color: var(--text);
+      min-width: 240px;
+      line-height: 1.45;
+    }
+
+    .baseline-sub {
+      display: block;
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-top: 0.15rem;
     }
 
     .empty-state {
       color: var(--muted);
-      font-size: 0.875rem;
-      padding: 0.75rem 0;
+      font-size: 0.86rem;
+      padding: 0.85rem 0;
     }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <div>
-        <h1>LWAQAAS Environmental Monitor</h1>
-        <p class="subtitle">Local Air Quality (AirNow) &amp; Water Quality (USGS OGC v1) — 24h Rolling Anomaly Detection</p>
+      <div class="brand">
+        <h1><span class="brand-dot" aria-hidden="true"></span>LWAQAAS Environmental Monitor</h1>
+        <p id="header-subtitle" class="subtitle">
+          Local Air Quality (AirNow) &amp; Water Quality (USGS OGC v1) — 24h Rolling Anomaly Detection
+        </p>
       </div>
-      <div class="actions">
+      <div class="header-controls">
+        <div class="segmented" role="group" aria-label="Time range">
+          <button id="range-24h-btn" type="button" class="active" data-hours="24">24h</button>
+          <button id="range-7d-btn" type="button" data-hours="168">7d</button>
+        </div>
         <button id="refresh-btn" class="primary" type="button">Refresh Now</button>
-        <a class="rss-link" href="/rss" target="_blank" rel="noopener">RSS Feed</a>
+        <div class="rss-group">
+          <a id="rss-link" class="rss-link" href="/rss" target="_blank" rel="noopener">RSS Feed</a>
+          <button id="copy-rss-btn" class="rss-copy-btn" type="button" title="Copy RSS Feed URL">Copy URL</button>
+        </div>
       </div>
     </header>
 
     <section class="location-bar" aria-label="Monitoring location selector">
-      <div class="field-group">
+      <div class="field-group preset-group">
         <label for="location-preset">Location Preset</label>
         <select id="location-preset" aria-label="Location preset">
           <option value="19104|USGS-01474500" selected>Philadelphia, PA (19104 / USGS-01474500)</option>
@@ -392,11 +605,13 @@
         <input
           id="zip-code-input"
           type="text"
+          list="known-zips"
           value="19104"
           maxlength="10"
           placeholder="e.g. 19104"
           aria-label="AirNow ZIP Code"
         />
+        <datalist id="known-zips"></datalist>
       </div>
 
       <div class="field-group">
@@ -404,11 +619,13 @@
         <input
           id="usgs-location-input"
           type="text"
+          list="known-usgs"
           value="USGS-01474500"
           maxlength="64"
           placeholder="e.g. USGS-01474500"
           aria-label="USGS Monitoring Location ID"
         />
+        <datalist id="known-usgs"></datalist>
       </div>
 
       <button id="apply-location-btn" class="secondary" type="button">Apply &amp; Refresh</button>
@@ -420,26 +637,45 @@
 
     <section class="cards" aria-label="Status summary">
       <article class="card">
-        <span class="card-label">Latest Air Quality (AQI)</span>
-        <span id="card-aqi-value" class="card-value">--</span>
+        <div class="card-top">
+          <span class="card-label">Latest Air Quality (AQI)</span>
+          <span id="card-aqi-baseline" class="baseline-pill" hidden></span>
+        </div>
+        <div class="card-value-row">
+          <span id="card-aqi-value" class="card-value">--</span>
+        </div>
         <span id="card-aqi-meta" class="card-meta">Waiting for readings...</span>
       </article>
 
       <article class="card">
-        <span class="card-label">Latest Streamflow / Water Temp</span>
-        <span id="card-water-value" class="card-value">--</span>
+        <div class="card-top">
+          <span class="card-label">Latest Streamflow / Water Temp</span>
+          <span id="card-water-baseline" class="baseline-pill" hidden></span>
+        </div>
+        <div class="card-value-row">
+          <span id="card-water-value" class="card-value">--</span>
+        </div>
         <span id="card-water-meta" class="card-meta">Waiting for readings...</span>
       </article>
 
       <article class="card">
-        <span class="card-label">Active Alerts</span>
-        <span id="card-alerts-value" class="card-value">0</span>
-        <span id="card-alerts-meta" class="card-meta">No anomalies recorded</span>
+        <div class="card-top">
+          <span class="card-label">Active Alerts</span>
+        </div>
+        <div class="card-value-row">
+          <span id="card-alerts-value" class="card-value">0</span>
+        </div>
+        <span id="card-alerts-meta" class="card-meta">No anomalies detected</span>
       </article>
 
       <article class="card">
-        <span class="card-label">System Health</span>
-        <span id="card-health-value" class="card-value"><span class="badge ok">Loading</span></span>
+        <div class="card-top">
+          <span class="card-label">System Health</span>
+          <span id="card-health-badge" class="badge ok">Loading</span>
+        </div>
+        <div class="card-value-row">
+          <span id="card-health-value" class="card-value">--</span>
+        </div>
         <span id="card-health-meta" class="card-meta">Checking database and upstream polls...</span>
       </article>
     </section>
@@ -447,9 +683,12 @@
     <section class="charts" aria-label="Time-series charts">
       <div class="panel">
         <div class="panel-header">
-          <h2 class="panel-title">Air Quality AQI (Last 24h)</h2>
-          <span class="subtitle">Red markers indicate flagged anomalies</span>
+          <div>
+            <h2 id="air-chart-title" class="panel-title">Air Quality AQI (Last 24h)</h2>
+            <span class="panel-subtitle">Dashed line: window baseline · Red markers: anomalies</span>
+          </div>
         </div>
+        <div id="air-stale-note" class="chart-stale-note"></div>
         <div class="chart-wrap">
           <canvas id="air-chart"></canvas>
           <div id="air-chart-notice" class="chart-notice"></div>
@@ -458,7 +697,10 @@
 
       <div class="panel">
         <div class="panel-header">
-          <h2 class="panel-title">Water Quality (Last 24h)</h2>
+          <div>
+            <h2 id="water-chart-title" class="panel-title">Water Quality (Last 24h)</h2>
+            <span class="panel-subtitle">Dashed line: window baseline · Red markers: anomalies</span>
+          </div>
           <label>
             <select id="water-metric-select" aria-label="Select USGS water metric">
               <option value="streamflow">Streamflow (ft3/s)</option>
@@ -468,6 +710,7 @@
             </select>
           </label>
         </div>
+        <div id="water-stale-note" class="chart-stale-note"></div>
         <div class="chart-wrap">
           <canvas id="water-chart"></canvas>
           <div id="water-chart-notice" class="chart-notice"></div>
@@ -477,10 +720,19 @@
 
     <section class="panel" aria-label="Recent anomalies">
       <div class="panel-header">
-        <h2 class="panel-title">Recent Anomaly Alerts</h2>
-        <span class="subtitle">Newest alerts first</span>
+        <div>
+          <h2 class="panel-title">Recent Anomaly Alerts</h2>
+          <span class="panel-subtitle">Plain-English explanations with baseline vs. current context</span>
+        </div>
+        <label>
+          <select id="severity-filter" aria-label="Filter anomalies by severity">
+            <option value="all">All Severities</option>
+            <option value="critical">Critical Only</option>
+            <option value="warning">Warning Only</option>
+          </select>
+        </label>
       </div>
-      <div id="anomalies-container">
+      <div id="anomalies-container" class="table-wrap">
         <p class="empty-state">Loading anomaly history...</p>
       </div>
     </section>
@@ -499,10 +751,15 @@
     let cachedAnomalies = [];
     let lastHealth = null;
     let lastPollResult = null;
+    let activeHours = 24;
     let activeLocation = {
       zipCode: "19104",
       monitoringLocationId: "USGS-01474500",
     };
+
+    function rangeLabel(hours) {
+      return hours >= 168 ? "7d" : "24h";
+    }
 
     function getSelectedLocation() {
       const zipCode = document.getElementById("zip-code-input").value.trim();
@@ -520,6 +777,35 @@
     function updateActiveLocationLabel(loc) {
       const label = document.getElementById("active-location-label");
       label.textContent = `Active: ZIP ${loc.zipCode} · ${loc.monitoringLocationId}`;
+    }
+
+    function computeBaselineStats(readings) {
+      if (!readings.length) return null;
+      const sum = readings.reduce((acc, r) => acc + r.value, 0);
+      const mean = sum / readings.length;
+      const latest = readings[readings.length - 1];
+      const delta = latest.value - mean;
+      const pct = mean !== 0 ? (delta / Math.abs(mean)) * 100 : 0;
+      return {
+        mean,
+        latestValue: latest.value,
+        delta,
+        pct,
+        count: readings.length,
+      };
+    }
+
+    function formatBaselinePill(el, stats, unit) {
+      if (!stats || stats.count < 2) {
+        el.hidden = true;
+        return;
+      }
+      const sign = stats.delta >= 0 ? "+" : "";
+      const pctText = Number.isFinite(stats.pct) ? ` (${sign}${stats.pct.toFixed(0)}%)` : "";
+      el.textContent = `vs ${rangeLabel(activeHours)} avg ${stats.mean.toFixed(1)} ${unit}${pctText}`;
+      const isElevated = Math.abs(stats.pct) >= 25;
+      el.className = `baseline-pill ${isElevated ? "elevated" : "normal"}`;
+      el.hidden = false;
     }
 
     function getSourceErrors(health, pollResult) {
@@ -542,6 +828,7 @@
       const errors = getSourceErrors(health, pollResult);
       const airCount = readings.filter((r) => r.source === "airnow").length;
       const usgsCount = readings.filter((r) => r.source === "usgs").length;
+      const windowText = rangeLabel(activeHours);
 
       if (health && health.status === "error") {
         const detailText = errors.database || Object.values(errors).join("; ") || "Unknown service error";
@@ -553,7 +840,9 @@
       if (pollResult && pollResult.status === "failed") {
         const detailParts = Object.entries(errors).map(([src, msg]) => `${src.toUpperCase()}: ${msg}`);
         banner.className = "banner visible failed";
-        banner.textContent = `Data Refresh Failed — all upstream sources failed (${detailParts.join(" | ")}).`;
+        banner.textContent =
+          `Data Refresh Failed — upstream sources failed (${detailParts.join(" | ")}). ` +
+          `Existing stored readings remain visible below.`;
         return;
       }
 
@@ -579,15 +868,15 @@
       if (missingSources.length === 2) {
         banner.className = "banner visible info";
         banner.textContent =
-          `No readings stored in the last 24h for ZIP ${activeLocation.zipCode} or ` +
-          `${activeLocation.monitoringLocationId}. Click "Refresh Now" or "Apply & Refresh" to poll upstream sources.`;
+          `No readings stored in the last ${windowText} for ZIP ${activeLocation.zipCode} or ` +
+          `${activeLocation.monitoringLocationId}. Click "Refresh Now" to poll upstream sources.`;
         return;
       }
 
       if (missingSources.length === 1) {
         banner.className = "banner visible partial";
         banner.textContent =
-          `Partial Coverage: ${missingSources[0]} returned 0 readings in the last 24h ` +
+          `Partial Coverage: ${missingSources[0]} has 0 readings in the last ${windowText} ` +
           `(station may lack recent observations or needs a refresh).`;
         return;
       }
@@ -618,7 +907,7 @@
         maintainAspectRatio: false,
         interaction: { mode: "nearest", intersect: false },
         plugins: {
-          legend: { labels: { color: "#cbd5e1" } },
+          legend: { labels: { color: "#cbd5e1", boxWidth: 12 } },
           tooltip: {
             callbacks: {
               title(items) {
@@ -628,9 +917,12 @@
               label(ctx) {
                 const raw = ctx.raw || {};
                 if (raw.reason) {
-                  return `${ctx.dataset.label}: ${raw.y} (${raw.severity.toUpperCase()} — ${raw.reason})`;
+                  return [
+                    `${ctx.dataset.label}: ${raw.y} (${raw.severity.toUpperCase()})`,
+                    `Reason: ${raw.reason}`,
+                  ];
                 }
-                return `${ctx.dataset.label}: ${raw.y}`;
+                return `${ctx.dataset.label}: ${typeof raw.y === "number" ? raw.y.toFixed(2).replace(/\.00$/, "") : raw.y}`;
               },
             },
           },
@@ -642,10 +934,10 @@
               color: "#94a3b8",
               maxTicksLimit: 6,
               callback(val) {
-                return new Intl.DateTimeFormat(undefined, {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }).format(new Date(val));
+                const opts = activeHours >= 168
+                  ? { month: "short", day: "numeric" }
+                  : { hour: "2-digit", minute: "2-digit" };
+                return new Intl.DateTimeFormat(undefined, opts).format(new Date(val));
               },
             },
             grid: { color: "rgba(148, 163, 184, 0.12)" },
@@ -686,16 +978,54 @@
       el.textContent = message;
     }
 
+    function setStaleNote(elementId, message) {
+      const el = document.getElementById(elementId);
+      if (!message) {
+        el.className = "chart-stale-note";
+        el.textContent = "";
+        return;
+      }
+      el.className = "chart-stale-note visible";
+      el.textContent = message;
+    }
+
+    function buildBaselineDataset(points, mean) {
+      if (points.length < 2 || !Number.isFinite(mean)) return null;
+      const firstX = points[0].x;
+      const lastX = points[points.length - 1].x;
+      return {
+        label: `Baseline (${mean.toFixed(1)})`,
+        data: [
+          { x: firstX, y: mean },
+          { x: lastX, y: mean },
+        ],
+        borderColor: "rgba(148, 163, 184, 0.65)",
+        borderDash: [6, 4],
+        borderWidth: 1.5,
+        pointRadius: 0,
+        fill: false,
+      };
+    }
+
     function renderAirChart(readings, anomalies, readingsById) {
+      document.getElementById("air-chart-title").textContent =
+        `Air Quality AQI (Last ${rangeLabel(activeHours)})`;
+
       const airReadings = readings.filter((r) => r.source === "airnow");
       const errors = getSourceErrors(lastHealth, lastPollResult);
+
       if (!airReadings.length) {
+        setStaleNote("air-stale-note", "");
         const msg = errors.airnow
           ? `AirNow unavailable: ${errors.airnow}`
-          : `No AirNow readings for ZIP ${activeLocation.zipCode} in the last 24h.`;
+          : `No AirNow readings for ZIP ${activeLocation.zipCode} in the last ${rangeLabel(activeHours)}.`;
         setChartNotice("air-chart-notice", msg, Boolean(errors.airnow));
       } else {
         setChartNotice("air-chart-notice", "", false);
+        setStaleNote(
+          "air-stale-note",
+          errors.airnow ? `AirNow degraded (${errors.airnow}) — showing stored readings.` : ""
+        );
       }
 
       const datasets = AIR_METRICS.map(({ key, color }) => {
@@ -711,6 +1041,14 @@
           pointRadius: 3,
         };
       }).filter((ds) => ds.data.length > 0);
+
+      if (datasets.length > 0) {
+        const primaryPoints = datasets[0].data;
+        const primaryReadings = airReadings.filter((r) => r.metric === datasets[0].label);
+        const stats = computeBaselineStats(primaryReadings);
+        const baselineDs = stats ? buildBaselineDataset(primaryPoints, stats.mean) : null;
+        if (baselineDs) datasets.push(baselineDs);
+      }
 
       const anomalyPoints = mapAnomaliesToPoints(anomalies, readingsById, "airnow", null);
       datasets.push({
@@ -734,6 +1072,9 @@
     }
 
     function renderWaterChart(readings, anomalies, readingsById) {
+      document.getElementById("water-chart-title").textContent =
+        `Water Quality (Last ${rangeLabel(activeHours)})`;
+
       const selectEl = document.getElementById("water-metric-select");
       const selectedMetric = selectEl.value;
       const waterReadings = readings.filter(
@@ -741,41 +1082,52 @@
       );
       const allUsgsCount = readings.filter((r) => r.source === "usgs").length;
       const errors = getSourceErrors(lastHealth, lastPollResult);
+
       if (!waterReadings.length) {
+        setStaleNote("water-stale-note", "");
         let msg;
         if (errors.usgs) {
           msg = `USGS unavailable: ${errors.usgs}`;
         } else if (allUsgsCount === 0) {
-          msg = `No USGS readings for ${activeLocation.monitoringLocationId} in the last 24h.`;
+          msg = `No USGS readings for ${activeLocation.monitoringLocationId} in the last ${rangeLabel(activeHours)}.`;
         } else {
           msg = `No ${selectedMetric} readings reported for ${activeLocation.monitoringLocationId} (try another metric).`;
         }
         setChartNotice("water-chart-notice", msg, Boolean(errors.usgs));
       } else {
         setChartNotice("water-chart-notice", "", false);
+        setStaleNote(
+          "water-stale-note",
+          errors.usgs ? `USGS degraded (${errors.usgs}) — showing stored readings.` : ""
+        );
       }
+
       const unit = waterReadings.length ? waterReadings[waterReadings.length - 1].unit : selectedMetric;
+      const points = waterReadings.map((r) => ({ x: new Date(r.recorded_at).getTime(), y: r.value }));
+      const stats = computeBaselineStats(waterReadings);
+      const baselineDs = stats ? buildBaselineDataset(points, stats.mean) : null;
 
       const datasets = [
         {
           label: selectedMetric,
-          data: waterReadings.map((r) => ({ x: new Date(r.recorded_at).getTime(), y: r.value })),
+          data: points,
           borderColor: "#38bdf8",
           backgroundColor: "#38bdf8",
           tension: 0.25,
           pointRadius: 3,
         },
-        {
-          label: "Anomaly",
-          data: mapAnomaliesToPoints(anomalies, readingsById, "usgs", selectedMetric),
-          showLine: false,
-          borderColor: "#ffffff",
-          borderWidth: 1.5,
-          backgroundColor: "#ef4444",
-          pointRadius: 7,
-          pointHoverRadius: 9,
-        },
       ];
+      if (baselineDs) datasets.push(baselineDs);
+      datasets.push({
+        label: "Anomaly",
+        data: mapAnomaliesToPoints(anomalies, readingsById, "usgs", selectedMetric),
+        showLine: false,
+        borderColor: "#ffffff",
+        borderWidth: 1.5,
+        backgroundColor: "#ef4444",
+        pointRadius: 7,
+        pointHoverRadius: 9,
+      });
 
       const ctx = document.getElementById("water-chart").getContext("2d");
       if (waterChart) waterChart.destroy();
@@ -788,37 +1140,52 @@
 
     function updateCards(health, readings, anomalies) {
       const errors = getSourceErrors(health, lastPollResult);
+      const windowText = rangeLabel(activeHours);
+
+      // Card 1: Latest Air Quality
       const airReadings = readings.filter((r) => r.source === "airnow");
       const aqiValEl = document.getElementById("card-aqi-value");
       const aqiMetaEl = document.getElementById("card-aqi-meta");
+      const aqiBaseEl = document.getElementById("card-aqi-baseline");
       if (airReadings.length) {
         const latestAir = airReadings[airReadings.length - 1];
+        const sameMetricAir = airReadings.filter((r) => r.metric === latestAir.metric);
+        const airStats = computeBaselineStats(sameMetricAir);
         aqiValEl.textContent = `${latestAir.value} AQI`;
         aqiMetaEl.textContent = `${latestAir.metric} · ZIP ${latestAir.station_id} · ${formatShortTime(latestAir.recorded_at)}`;
+        formatBaselinePill(aqiBaseEl, airStats, "AQI");
       } else {
         aqiValEl.textContent = "--";
+        aqiBaseEl.hidden = true;
         aqiMetaEl.textContent = errors.airnow
           ? `AirNow error: ${errors.airnow}`
-          : `No AirNow readings for ZIP ${activeLocation.zipCode} in last 24h`;
+          : `No AirNow readings for ZIP ${activeLocation.zipCode} in last ${windowText}`;
       }
 
+      // Card 2: Latest Streamflow / Water Temp
       const usgsReadings = readings.filter((r) => r.source === "usgs");
       const waterValEl = document.getElementById("card-water-value");
       const waterMetaEl = document.getElementById("card-water-meta");
+      const waterBaseEl = document.getElementById("card-water-baseline");
       if (usgsReadings.length) {
         const latestFlow = [...usgsReadings].reverse().find((r) => r.metric === "streamflow");
         const latestTemp = [...usgsReadings].reverse().find((r) => r.metric === "water_temp");
         const primary = latestFlow || latestTemp || usgsReadings[usgsReadings.length - 1];
+        const primarySeries = usgsReadings.filter((r) => r.metric === primary.metric);
+        const waterStats = computeBaselineStats(primarySeries);
         waterValEl.textContent = `${primary.value} ${primary.unit}`;
-        const tempSummary = latestTemp ? ` · Temp ${latestTemp.value} ${latestTemp.unit}` : "";
+        const tempSummary = latestFlow && latestTemp ? ` · Temp ${latestTemp.value} ${latestTemp.unit}` : "";
         waterMetaEl.textContent = `${primary.metric} · ${primary.station_id}${tempSummary} · ${formatShortTime(primary.recorded_at)}`;
+        formatBaselinePill(waterBaseEl, waterStats, primary.unit);
       } else {
         waterValEl.textContent = "--";
+        waterBaseEl.hidden = true;
         waterMetaEl.textContent = errors.usgs
           ? `USGS error: ${errors.usgs}`
-          : `No USGS readings for ${activeLocation.monitoringLocationId} in last 24h`;
+          : `No USGS readings for ${activeLocation.monitoringLocationId} in last ${windowText}`;
       }
 
+      // Card 3: Active Alerts
       const alertsValEl = document.getElementById("card-alerts-value");
       const alertsMetaEl = document.getElementById("card-alerts-meta");
       const criticalCount = anomalies.filter((a) => a.severity === "critical").length;
@@ -828,24 +1195,33 @@
         ? `${criticalCount} critical · ${warningCount} warning`
         : "No anomalies detected";
 
+      // Card 4: System Health
+      const healthBadgeEl = document.getElementById("card-health-badge");
       const healthValEl = document.getElementById("card-health-value");
       const healthMetaEl = document.getElementById("card-health-meta");
-      healthValEl.replaceChildren();
-      const badge = document.createElement("span");
-      badge.className = `badge ${health.status}`;
-      badge.textContent = health.status;
-      healthValEl.appendChild(badge);
-      healthMetaEl.textContent = `DB: ${health.database_ok ? "connected" : "error"} · ${health.total_readings} total readings`;
+      healthBadgeEl.className = `badge ${health.status}`;
+      healthBadgeEl.textContent = health.status;
+      healthValEl.textContent = `${health.total_readings} readings`;
+      const airTs = health.last_poll_timestamps?.airnow ? formatShortTime(health.last_poll_timestamps.airnow) : "never";
+      const usgsTs = health.last_poll_timestamps?.usgs ? formatShortTime(health.last_poll_timestamps.usgs) : "never";
+      healthMetaEl.textContent = `DB: ${health.database_ok ? "connected" : "error"} · AirNow: ${airTs} · USGS: ${usgsTs}`;
     }
 
     function renderAnomaliesTable(anomalies) {
       const container = document.getElementById("anomalies-container");
+      const filterValue = document.getElementById("severity-filter").value;
+      const filtered = filterValue === "all"
+        ? anomalies
+        : anomalies.filter((a) => a.severity === filterValue);
+
       container.replaceChildren();
 
-      if (!anomalies.length) {
+      if (!filtered.length) {
         const empty = document.createElement("p");
         empty.className = "empty-state";
-        empty.textContent = "No anomalies detected yet.";
+        empty.textContent = anomalies.length
+          ? `No ${filterValue} anomalies match the current filter.`
+          : "No anomalies detected yet for this location.";
         container.appendChild(empty);
         return;
       }
@@ -853,7 +1229,7 @@
       const table = document.createElement("table");
       const thead = document.createElement("thead");
       const headerRow = document.createElement("tr");
-      ["Severity", "Source", "Metric", "Value", "Z-Score", "Reason", "Detected At"].forEach((col) => {
+      ["Severity", "Source / Station", "Metric", "Current vs Baseline", "Z-Score", "Plain-English Reason", "Detected At"].forEach((col) => {
         const th = document.createElement("th");
         th.textContent = col;
         headerRow.appendChild(th);
@@ -862,7 +1238,7 @@
       table.appendChild(thead);
 
       const tbody = document.createElement("tbody");
-      anomalies.slice(0, 20).forEach((anomaly) => {
+      filtered.slice(0, 25).forEach((anomaly) => {
         const tr = document.createElement("tr");
 
         const sevTd = document.createElement("td");
@@ -872,19 +1248,39 @@
         sevTd.appendChild(sevBadge);
         tr.appendChild(sevTd);
 
-        const cells = [
-          `${anomaly.source} (${anomaly.station_id})`,
-          anomaly.metric,
-          String(anomaly.value),
-          anomaly.z_score !== null ? anomaly.z_score.toFixed(2) : "—",
-          anomaly.reason,
-          formatShortTime(anomaly.detected_at),
-        ];
-        cells.forEach((text) => {
-          const td = document.createElement("td");
-          td.textContent = text;
-          tr.appendChild(td);
-        });
+        const sourceTd = document.createElement("td");
+        sourceTd.textContent = `${anomaly.source.toUpperCase()} (${anomaly.station_id})`;
+        tr.appendChild(sourceTd);
+
+        const metricTd = document.createElement("td");
+        metricTd.textContent = anomaly.metric;
+        tr.appendChild(metricTd);
+
+        const valTd = document.createElement("td");
+        valTd.textContent = String(anomaly.value);
+        if (anomaly.rolling_mean !== null && anomaly.rolling_mean !== undefined) {
+          const sub = document.createElement("span");
+          sub.className = "baseline-sub";
+          sub.textContent = `Baseline: ${anomaly.rolling_mean.toFixed(2)}`;
+          valTd.appendChild(sub);
+        }
+        tr.appendChild(valTd);
+
+        const zTd = document.createElement("td");
+        zTd.textContent = anomaly.z_score !== null && anomaly.z_score !== undefined
+          ? anomaly.z_score.toFixed(2)
+          : "—";
+        tr.appendChild(zTd);
+
+        const reasonTd = document.createElement("td");
+        reasonTd.className = "reason-cell";
+        reasonTd.textContent = anomaly.reason;
+        tr.appendChild(reasonTd);
+
+        const timeTd = document.createElement("td");
+        timeTd.textContent = formatShortTime(anomaly.detected_at);
+        tr.appendChild(timeTd);
+
         tbody.appendChild(tr);
       });
 
@@ -892,8 +1288,44 @@
       container.appendChild(table);
     }
 
+    async function loadKnownStations() {
+      try {
+        const res = await fetch("/stations");
+        if (!res.ok) return;
+        const data = await res.json();
+        const zipList = document.getElementById("known-zips");
+        const usgsList = document.getElementById("known-usgs");
+        const zips = Array.isArray(data.zip_codes)
+          ? data.zip_codes
+          : Array.isArray(data.airnow)
+            ? data.airnow
+            : [];
+        const usgsIds = Array.isArray(data.monitoring_location_ids)
+          ? data.monitoring_location_ids
+          : Array.isArray(data.usgs)
+            ? data.usgs
+            : [];
+
+        zipList.replaceChildren();
+        zips.forEach((z) => {
+          const opt = document.createElement("option");
+          opt.value = z;
+          zipList.appendChild(opt);
+        });
+
+        usgsList.replaceChildren();
+        usgsIds.forEach((id) => {
+          const opt = document.createElement("option");
+          opt.value = id;
+          usgsList.appendChild(opt);
+        });
+      } catch (_) {
+        // Optional endpoint; built-in presets remain available.
+      }
+    }
+
     async function loadDashboard() {
-      const readingsParams = new URLSearchParams({ hours: "24" });
+      const readingsParams = new URLSearchParams({ hours: String(activeHours) });
       const anomaliesParams = new URLSearchParams({ limit: "50" });
       if (activeLocation.zipCode) {
         readingsParams.set("zip_code", activeLocation.zipCode);
@@ -962,13 +1394,13 @@
         const result = await res.json();
         lastPollResult = result;
         banner.className = `banner visible ${result.status}`;
-        const errEntries = Object.entries(result.errors || {}).map(([src, msg]) => `${src}: ${msg}`);
+        const errEntries = Object.entries(result.errors || {}).map(([src, msg]) => `${src.toUpperCase()}: ${msg}`);
         const errText = errEntries.length ? ` | Errors: ${errEntries.join("; ")}` : "";
         banner.textContent =
           `Poll ${result.status.toUpperCase()} (${activeLocation.zipCode} / ${activeLocation.monitoringLocationId}): ` +
           `fetched ${result.readings_fetched}, inserted ${result.readings_inserted}, ` +
           `anomalies ${result.anomalies_detected}${errText}`;
-        await loadDashboard();
+        await Promise.all([loadDashboard(), loadKnownStations()]);
       } catch (err) {
         banner.className = "banner visible failed";
         banner.textContent = err instanceof Error ? err.message : "Poll request failed.";
@@ -978,6 +1410,22 @@
         refreshBtn.textContent = "Refresh Now";
       }
     }
+
+    function setTimeRange(hours) {
+      activeHours = hours;
+      document.getElementById("range-24h-btn").classList.toggle("active", hours === 24);
+      document.getElementById("range-7d-btn").classList.toggle("active", hours === 168);
+      document.getElementById("header-subtitle").textContent =
+        `Local Air Quality (AirNow) & Water Quality (USGS OGC v1) — ${rangeLabel(hours)} Rolling Anomaly Detection`;
+      loadDashboard().catch((err) => {
+        const banner = document.getElementById("poll-banner");
+        banner.className = "banner visible failed";
+        banner.textContent = err instanceof Error ? err.message : "Unable to load dashboard.";
+      });
+    }
+
+    document.getElementById("range-24h-btn").addEventListener("click", () => setTimeRange(24));
+    document.getElementById("range-7d-btn").addEventListener("click", () => setTimeRange(168));
 
     document.getElementById("refresh-btn").addEventListener("click", () => {
       refreshLocation(getSelectedLocation());
@@ -1022,6 +1470,39 @@
       renderWaterChart(cachedReadings, cachedAnomalies, readingsById);
     });
 
+    document.getElementById("severity-filter").addEventListener("change", () => {
+      renderAnomaliesTable(cachedAnomalies);
+    });
+
+    document.getElementById("copy-rss-btn").addEventListener("click", async () => {
+      const btn = document.getElementById("copy-rss-btn");
+      const rssUrl = `${window.location.origin}/rss`;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(rssUrl);
+        } else {
+          const temp = document.createElement("input");
+          temp.value = rssUrl;
+          document.body.appendChild(temp);
+          temp.select();
+          document.execCommand("copy");
+          document.body.removeChild(temp);
+        }
+        btn.textContent = "Copied!";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = "Copy URL";
+          btn.classList.remove("copied");
+        }, 2000);
+      } catch (_) {
+        btn.textContent = "Copy failed";
+        setTimeout(() => {
+          btn.textContent = "Copy URL";
+        }, 2000);
+      }
+    });
+
+    loadKnownStations();
     loadDashboard().catch((err) => {
       const banner = document.getElementById("poll-banner");
       banner.className = "banner visible failed";
