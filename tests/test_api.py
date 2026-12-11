@@ -83,6 +83,67 @@ class TestDashboardAndHealthRoutes:
         assert err_payload["database_ok"] is False
         assert "database" in err_payload["details"]
 
+    async def test_stations_returns_defaults_and_distinct_db_stations(
+        self,
+        api_client: httpx.AsyncClient,
+        db: Database,
+    ) -> None:
+        empty_resp = await api_client.get("/stations")
+        assert empty_resp.status_code == 200
+        empty_data = empty_resp.json()
+        assert empty_data["default_zip_code"] == "19104"
+        assert empty_data["default_monitoring_location_id"] == "USGS-01474500"
+        assert empty_data["zip_codes"] == []
+        assert empty_data["monitoring_location_ids"] == []
+        assert empty_data["stations"] == []
+
+        now = datetime.now(UTC).replace(microsecond=0)
+        await db.insert_readings(
+            [
+                SensorReading(
+                    source="airnow",
+                    station_id="20001",
+                    metric="PM2.5",
+                    value=42.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=2),
+                ),
+                SensorReading(
+                    source="airnow",
+                    station_id="19104",
+                    metric="O3",
+                    value=38.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+                SensorReading(
+                    source="airnow",
+                    station_id="19104",
+                    metric="PM2.5",
+                    value=44.0,
+                    unit="AQI",
+                    recorded_at=now,
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01646500",
+                    metric="streamflow",
+                    value=3200.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+            ]
+        )
+
+        populated_resp = await api_client.get("/stations")
+        assert populated_resp.status_code == 200
+        populated_data = populated_resp.json()
+        assert populated_data["default_zip_code"] == "19104"
+        assert populated_data["default_monitoring_location_id"] == "USGS-01474500"
+        assert populated_data["zip_codes"] == ["19104", "20001"]
+        assert populated_data["monitoring_location_ids"] == ["USGS-01646500"]
+        assert len(populated_data["stations"]) == 3
+
 
 class TestReadingsAndAnomaliesRoutes:
     """Tests for `GET /readings` and `GET /anomalies`."""
@@ -361,6 +422,207 @@ class TestReadingsAndAnomaliesRoutes:
             ("usgs", "USGS-01646500"),
         }
 
+    async def test_stations_discovery_and_default_flags(
+        self,
+        api_client: httpx.AsyncClient,
+        db: Database,
+    ) -> None:
+        empty_resp = await api_client.get("/stations")
+        assert empty_resp.status_code == 200
+        empty_data = empty_resp.json()
+        assert empty_data["default_zip_code"] == "19104"
+        assert empty_data["default_monitoring_location_id"] == "USGS-01474500"
+        assert empty_data["stations"] == []
+
+        now = datetime.now(UTC).replace(microsecond=0)
+        await db.insert_readings(
+            [
+                SensorReading(
+                    source="airnow",
+                    station_id="19104",
+                    metric="PM2.5",
+                    value=42.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=2),
+                ),
+                SensorReading(
+                    source="airnow",
+                    station_id="19104",
+                    metric="O3",
+                    value=38.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01646500",
+                    metric="streamflow",
+                    value=4500.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(minutes=30),
+                ),
+            ]
+        )
+
+        resp = await api_client.get("/stations")
+        assert resp.status_code == 200
+        stations = resp.json()["stations"]
+        assert len(stations) == 2
+
+        air_station = next(s for s in stations if s["source"] == "airnow")
+        assert air_station["station_id"] == "19104"
+        assert air_station["metrics"] == ["O3", "PM2.5"]
+        assert air_station["reading_count"] == 2
+        assert air_station["is_default"] is True
+
+        usgs_station = next(s for s in stations if s["source"] == "usgs")
+        assert usgs_station["station_id"] == "USGS-01646500"
+        assert usgs_station["metrics"] == ["streamflow"]
+        assert usgs_station["reading_count"] == 1
+        assert usgs_station["is_default"] is False
+
+    async def test_readings_summary_baseline_and_filters(
+        self,
+        api_client: httpx.AsyncClient,
+        db: Database,
+    ) -> None:
+        now = datetime.now(UTC).replace(microsecond=0)
+        await db.insert_readings(
+            [
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01474500",
+                    metric="streamflow",
+                    value=100.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=3),
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01474500",
+                    metric="streamflow",
+                    value=200.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=2),
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01474500",
+                    metric="streamflow",
+                    value=300.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+                SensorReading(
+                    source="airnow",
+                    station_id="20001",
+                    metric="PM2.5",
+                    value=50.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+            ]
+        )
+
+        resp = await api_client.get(
+            "/readings/summary",
+            params={"monitoring_location_id": "USGS-01474500", "hours": 24},
+        )
+        assert resp.status_code == 200
+        items = resp.json()
+        assert len(items) == 1
+        summary = items[0]
+        assert summary["source"] == "usgs"
+        assert summary["station_id"] == "USGS-01474500"
+        assert summary["metric"] == "streamflow"
+        assert summary["sample_count"] == 3
+        assert summary["latest_value"] == pytest.approx(300.0)
+        assert summary["mean"] == pytest.approx(200.0)
+        assert summary["std_dev"] == pytest.approx(100.0)
+        assert summary["min_value"] == pytest.approx(100.0)
+        assert summary["max_value"] == pytest.approx(300.0)
+        assert summary["delta_from_mean"] == pytest.approx(100.0)
+        assert summary["pct_from_mean"] == pytest.approx(50.0)
+
+        # Single-sample stream returns std_dev = 0.0 without error
+        air_resp = await api_client.get("/readings/summary", params={"zip_code": "20001"})
+        assert air_resp.status_code == 200
+        air_items = air_resp.json()
+        assert len(air_items) == 1
+        assert air_items[0]["std_dev"] == 0.0
+        assert air_items[0]["delta_from_mean"] == 0.0
+
+    async def test_anomalies_hours_filter_and_plain_english_explanation(
+        self,
+        api_client: httpx.AsyncClient,
+        db: Database,
+    ) -> None:
+        now = datetime.now(UTC).replace(microsecond=0)
+        inserted = await db.insert_readings(
+            [
+                SensorReading(
+                    source="airnow",
+                    station_id="19104",
+                    metric="PM2.5",
+                    value=120.0,
+                    unit="AQI",
+                    recorded_at=now - timedelta(hours=40),
+                ),
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01474500",
+                    metric="streamflow",
+                    value=4800.0,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=1),
+                ),
+            ]
+        )
+        await db.insert_anomaly(
+            Anomaly(
+                reading_id=inserted[0].id or 1,
+                source="airnow",
+                station_id="19104",
+                metric="PM2.5",
+                value=120.0,
+                severity="warning",
+                reason="AQI 120 >= 100",
+                detected_at=now - timedelta(hours=36),
+            )
+        )
+        await db.insert_anomaly(
+            Anomaly(
+                reading_id=inserted[1].id or 2,
+                source="usgs",
+                station_id="USGS-01474500",
+                metric="streamflow",
+                value=4800.0,
+                rolling_mean=2400.0,
+                rolling_std=100.0,
+                z_score=24.0,
+                severity="critical",
+                reason=(
+                    "streamflow spiked to 4800 ft3/s above 24h baseline 2400.00 ft3/s "
+                    "(Z-score 24.00 >= 2.5)"
+                ),
+                detected_at=now - timedelta(minutes=15),
+            )
+        )
+
+        recent_resp = await api_client.get("/anomalies", params={"hours": 24})
+        assert recent_resp.status_code == 200
+        recent_items = recent_resp.json()
+        assert len(recent_items) == 1
+        assert recent_items[0]["source"] == "usgs"
+        assert "24h baseline mean of 2400.00" in recent_items[0]["explanation"]
+        assert "24.00 standard deviations above" in recent_items[0]["explanation"]
+
+        week_resp = await api_client.get("/anomalies", params={"hours": 168})
+        assert week_resp.status_code == 200
+        week_items = week_resp.json()
+        assert len(week_items) == 2
+        assert "AQI health threshold" in week_items[1]["explanation"]
+
 
 class TestPollAndHealthIntegration:
     """Tests for `POST /poll` cache behavior, force flag, and `/health` degradation."""
@@ -529,6 +791,84 @@ class TestPollAndHealthIntegration:
         assert recovered_poll.json()["status"] == "ok"
         recovered_health = await api_client.get("/health")
         assert recovered_health.json()["status"] == "ok"
+
+    @respx.mock
+    async def test_poll_both_sources_fail_and_plain_english_anomaly_reason(
+        self,
+        api_client: httpx.AsyncClient,
+        db: Database,
+    ) -> None:
+        respx.route(host="testserver").pass_through()
+        respx.get(AIRNOW_OBSERVATION_URL).mock(return_value=httpx.Response(503))
+        respx.get(USGS_OGC_LATEST_URL).mock(return_value=httpx.Response(500))
+
+        failed_poll = await api_client.post("/poll")
+        assert failed_poll.status_code == 200
+        failed_data = failed_poll.json()
+        assert failed_data["status"] == "failed"
+        assert "airnow" in failed_data["errors"]
+        assert "usgs" in failed_data["errors"]
+
+        health = await api_client.get("/health")
+        assert health.status_code == 200
+        health_data = health.json()
+        assert health_data["status"] == "degraded"
+        assert "airnow" in health_data["details"]
+        assert "usgs" in health_data["details"]
+
+        # Seed 5 baseline readings and poll a USGS spike to verify plain-English reason
+        now = datetime.now(UTC).replace(microsecond=0)
+        await db.insert_readings(
+            [
+                SensorReading(
+                    source="usgs",
+                    station_id="USGS-01474500",
+                    metric="streamflow",
+                    value=100.0 + idx,
+                    unit="ft3/s",
+                    recorded_at=now - timedelta(hours=6 - idx),
+                )
+                for idx in range(5)
+            ]
+        )
+
+        spike_time = (now - timedelta(minutes=10)).isoformat().replace("+00:00", "Z")
+        respx.get(USGS_OGC_LATEST_URL).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "id": "feat-spike-00060",
+                            "properties": {
+                                "monitoring_location_id": "USGS-01474500",
+                                "parameter_code": "00060",
+                                "value": "500.0",
+                                "unit_of_measure": "ft3/s",
+                                "time": spike_time,
+                            },
+                        }
+                    ],
+                },
+            )
+        )
+
+        spike_poll = await api_client.post("/poll", params={"force": "true"})
+        assert spike_poll.status_code == 200
+        assert spike_poll.json()["anomalies_detected"] == 1
+
+        anomalies_resp = await api_client.get(
+            "/anomalies",
+            params={"monitoring_location_id": "USGS-01474500"},
+        )
+        assert anomalies_resp.status_code == 200
+        items = anomalies_resp.json()
+        assert len(items) == 1
+        reason = items[0]["reason"]
+        assert "streamflow spiked to 500 ft3/s above 24h baseline 102.00 ft3/s" in reason
+        assert "Z-score" in reason
 
 
 class TestRSSFeedRoute:

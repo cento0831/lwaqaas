@@ -41,11 +41,13 @@ def _compute_rolling_stats(
 
 
 def _evaluate_z_score(
+    reading: SensorReading,
+    rolling_mean: float | None,
     z_score: float | None,
     z_threshold: float,
 ) -> tuple[SeverityType, str] | None:
     """Return `(severity, reason)` if `|Z|` meets or exceeds the configured Z threshold."""
-    if z_score is None:
+    if z_score is None or rolling_mean is None:
         return None
     abs_z = abs(z_score)
     if abs_z < z_threshold:
@@ -54,9 +56,17 @@ def _evaluate_z_score(
     critical_cutoff = max(CRITICAL_Z_THRESHOLD, z_threshold)
     severity: SeverityType = "critical" if abs_z >= critical_cutoff else "warning"
     if z_score >= 0:
-        reason = f"Z-score {z_score:.2f} >= {z_threshold:g}"
+        reason = (
+            f"{reading.metric} spiked to {reading.value:g} {reading.unit} "
+            f"above 24h baseline {rolling_mean:.2f} {reading.unit} "
+            f"(Z-score {z_score:.2f} >= {z_threshold:g})"
+        )
     else:
-        reason = f"Z-score {z_score:.2f} <= -{z_threshold:g}"
+        reason = (
+            f"{reading.metric} dropped to {reading.value:g} {reading.unit} "
+            f"below 24h baseline {rolling_mean:.2f} {reading.unit} "
+            f"(Z-score {z_score:.2f} <= -{z_threshold:g})"
+        )
     return severity, reason
 
 
@@ -128,7 +138,12 @@ class AnomalyDetector:
         )
 
         triggers: list[tuple[SeverityType, str]] = []
-        z_trigger = _evaluate_z_score(z_score, self._settings.anomaly_z_threshold)
+        z_trigger = _evaluate_z_score(
+            reading,
+            rolling_mean,
+            z_score,
+            self._settings.anomaly_z_threshold,
+        )
         if z_trigger is not None:
             triggers.append(z_trigger)
 
