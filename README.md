@@ -1,4 +1,4 @@
-# LWAQAAS — Local Water & Air Quality Anomaly Alert System
+# LWAQAAS — Local Water & Air Quality Anomaly Alert System (Currently Under Development)
 
 A lightweight, async environmental monitoring service built with **FastAPI**, **httpx**, **Pydantic v2**, and **SQLite (WAL)**. LWAQAAS polls public air quality (**AirNow**) and water quality (**USGS Water Data OGC API v1**) streams on a configurable schedule, normalizes readings into a unified schema, flags statistical and threshold anomalies in real time, and exposes a REST API, an RSS 2.0 alert feed, and an interactive Chart.js dashboard.
 
